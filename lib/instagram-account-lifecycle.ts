@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma"
 
 export const INSTAGRAM_OFFICIAL_CONNECTION = "official"
 export const INSTAGRAM_DISCONNECTED_CONNECTION = "official_disconnected"
-export const INSTAGRAM_RECONNECT_GRACE_MS = 24 * 60 * 60 * 1000
+export const INSTAGRAM_RECONNECT_GRACE_MS = 4 * 24 * 60 * 60 * 1000
 
 type InstagramAccountState = {
   connectionType: string
@@ -180,7 +180,7 @@ export async function maintainInstagramAccounts(userId?: string) {
   const chronicallyDisconnected = await flagChronicallyFailingAccounts(userWhere)
 
   // Só remove contas que já entraram no estado explícito de desconexão.
-  // Contas antigas/inativas recebem primeiro uma janela completa de 24 horas.
+  // Contas antigas/inativas recebem primeiro uma janela completa de 4 dias.
   const deleted = await prisma.instagramAccount.deleteMany({
     where: {
       ...userWhere,
