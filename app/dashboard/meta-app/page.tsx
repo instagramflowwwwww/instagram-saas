@@ -124,6 +124,7 @@ export default function MetaAppPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [pinnedLinkToken, setPinnedLinkToken] = useState("")
   const handledOAuthEventRef = useRef<string | null>(null)
   const userPickedAppRef = useRef(false)
   const [groups, setGroups] = useState<AccountGroup[]>([])
@@ -376,6 +377,17 @@ export default function MetaAppPage() {
     setAppName(app.name || "")
     setShowSecret(false)
     window.scrollTo({ top: 0, behavior: "smooth" })
+  }
+
+  const copyPinnedLink = (app: MetaApp) => {
+    const token = pinnedLinkToken.trim()
+    if (!token.startsWith("ifk_")) {
+      toast.error("Cole seu token ifk_... no campo acima primeiro.")
+      return
+    }
+    const url = `${window.location.origin}/api/instagram/quick-connect?token=${token}&app=${app.id}`
+    navigator.clipboard.writeText(url)
+    toast.success(`Link fixo de ${app.name || maskAppId(app.appId)} copiado.`)
   }
 
   const deleteApp = async (app: MetaApp) => {
@@ -704,6 +716,24 @@ export default function MetaAppPage() {
             </p>
           </div>
 
+          {apps.length > 0 && (
+            <div className="mb-4 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2.5">
+              <label className="text-[10px] text-gray-500 uppercase tracking-wide">
+                Link fixo por app
+              </label>
+              <p className="text-[11px] text-gray-500 mt-0.5 mb-2">
+                Cole aqui seu token (gerado em Configurações) pra poder copiar, em cada app abaixo, um
+                link de conexão rápida que nunca troca de app sozinho.
+              </p>
+              <input
+                value={pinnedLinkToken}
+                onChange={(e) => setPinnedLinkToken(e.target.value.trim())}
+                placeholder="ifk_..."
+                className="w-full bg-[#181818] border border-white/10 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-gray-600 focus:outline-none focus:border-purple-500"
+              />
+            </div>
+          )}
+
           {apps.length === 0 ? (
             <div className="border border-dashed border-white/10 rounded-xl py-10 text-center">
               <Instagram size={24} className="text-gray-700 mx-auto mb-3" />
@@ -740,6 +770,13 @@ export default function MetaAppPage() {
                       </div>
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        onClick={(event) => { event.stopPropagation(); copyPinnedLink(app) }}
+                        title="Copiar link fixo deste app"
+                        className="p-1.5 text-gray-500 hover:text-purple-400 hover:bg-purple-500/10 rounded-md"
+                      >
+                        <Link2 size={12} />
+                      </button>
                       <button
                         onClick={(event) => { event.stopPropagation(); editApp(app) }}
                         className="p-1.5 text-gray-500 hover:text-purple-400 hover:bg-purple-500/10 rounded-md"

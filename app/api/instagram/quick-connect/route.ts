@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { getApiUserIdFromRawToken } from "@/lib/api-auth"
 import { pickAppIdForUser } from "@/lib/instagram-default-app"
 import { createInstagramConnectionLink } from "@/lib/instagram-connection-link"
+import { prisma } from "@/lib/prisma"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -32,6 +33,7 @@ function errorPage(message: string) {
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token") || ""
+  const requestedAppId = request.nextUrl.searchParams.get("app") || ""
   const username = String(request.nextUrl.searchParams.get("username") || "")
     .trim()
     .replace(/^@/, "")
@@ -46,7 +48,23 @@ export async function GET(request: NextRequest) {
     return errorPage("Este link não é mais válido. Gere um novo em Configurações.")
   }
 
-  const appConfigId = await pickAppIdForUser(userId)
+  // "&app=<id>" fixa este link num App Meta específico (ver botão "Copiar
+  // link fixo" em Seus Apps Meta) em vez do balanceamento automático de
+  // pickAppIdForUser. Sem o parâmetro, mantém o comportamento de sempre.
+  let appConfigId: string | null = null
+  if (requestedAppId) {
+    const pinnedApp = await prisma.instagramApp.findFirst({
+      where: { id: requestedAppId, userId },
+      select: { id: true },
+    })
+    if (!pinnedApp) {
+      return errorPage("Este link aponta pra um App Meta que não existe mais nesta conta.")
+    }
+    appConfigId = pinnedApp.id
+  } else {
+    appConfigId = await pickAppIdForUser(userId)
+  }
+
   if (!appConfigId) {
     return errorPage("Nenhum App Meta configurado nesta conta ainda.")
   }
