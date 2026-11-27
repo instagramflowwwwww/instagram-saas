@@ -75,6 +75,27 @@ export function getInstagramRedirectUri(request?: NextRequest | Request) {
   return `${getPublicBaseUrl(request)}/api/instagram/callback`
 }
 
+// Redirect URI própria do Login Unificado — cadastrada separadamente nas
+// configurações do produto "Facebook Login for Business" no Meta for
+// Developers (/oauth/meta/callback), diferente da usada pelo Login de
+// testador acima. As duas chegam no mesmo handler (ver app/oauth/meta/
+// callback/route.ts), que só reaproveita o de app/api/instagram/callback.
+export function getUnifiedInstagramRedirectUri(request?: NextRequest | Request) {
+  const configured = process.env.INSTAGRAM_UNIFIED_REDIRECT_URI?.trim()
+  if (configured) return configured.replace(/\/+$/, "")
+
+  return `${getPublicBaseUrl(request)}/oauth/meta/callback`
+}
+
+export function getRedirectUriForApp(
+  app: { loginType: string },
+  request?: NextRequest | Request
+) {
+  return app.loginType === "unified"
+    ? getUnifiedInstagramRedirectUri(request)
+    : getInstagramRedirectUri(request)
+}
+
 export function buildInstagramAuthorizeUrl(params: {
   metaAppId: string
   redirectUri: string

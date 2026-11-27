@@ -2,7 +2,10 @@ import { NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { ensureDefaultInstagramApp } from "@/lib/instagram-default-app"
-import { getInstagramRedirectUri } from "@/lib/instagram-meta"
+import {
+  getInstagramRedirectUri,
+  getUnifiedInstagramRedirectUri,
+} from "@/lib/instagram-meta"
 import { prisma } from "@/lib/prisma"
 import { encryptValue } from "@/lib/secure-store"
 
@@ -60,6 +63,7 @@ export async function GET(request: Request) {
     appsCount: serializedApps.length,
     accountsCount,
     redirectUri: getInstagramRedirectUri(request),
+    unifiedRedirectUri: getUnifiedInstagramRedirectUri(request),
     appId: firstApp?.appId || "",
     secretConfigured: Boolean(firstApp),
     lastValidatedAt: firstApp?.lastValidatedAt || null,
@@ -194,6 +198,7 @@ export async function POST(request: Request) {
     lastValidatedAt: app.lastValidatedAt,
     updatedAt: app.updatedAt,
     redirectUri: getInstagramRedirectUri(request),
+    unifiedRedirectUri: getUnifiedInstagramRedirectUri(request),
   })
 }
 

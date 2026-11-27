@@ -45,6 +45,7 @@ type MetaAppsData = {
   appsCount: number
   accountsCount: number
   redirectUri: string
+  unifiedRedirectUri: string
 }
 
 type InstagramAccount = {
@@ -431,13 +432,13 @@ export default function MetaAppPage() {
     }
   }
 
-  const copyRedirectUri = async () => {
-    if (!metaData?.redirectUri) return
+  const copyRedirectUri = async (value: string | undefined, label: string) => {
+    if (!value) return
     try {
-      await navigator.clipboard.writeText(metaData.redirectUri)
-      toast.success("Redirect URI copiada.")
+      await navigator.clipboard.writeText(value)
+      toast.success(`${label} copiada.`)
     } catch {
-      toast.error("Não foi possível copiar a Redirect URI.")
+      toast.error(`Não foi possível copiar a ${label}.`)
     }
   }
 
@@ -638,18 +639,37 @@ export default function MetaAppPage() {
 
       <div className="space-y-5">
         <section className="bg-[#0d0d10] border border-white/5 rounded-2xl p-6">
-          <div className="flex items-start justify-between gap-4 mb-5">
-            <div>
-              <h2 className="text-white font-semibold">Redirect URI compartilhada</h2>
-              <p className="text-xs text-gray-500 mt-1">Cadastre esta mesma URL em todos os Apps Meta adicionados aqui.</p>
-            </div>
-            <button onClick={copyRedirectUri} className="inline-flex items-center gap-1.5 text-xs text-purple-400 hover:text-purple-300">
-              <Clipboard size={13} /> Copiar
-            </button>
+          <div className="mb-5">
+            <h2 className="text-white font-semibold">Redirect URIs</h2>
+            <p className="text-xs text-gray-500 mt-1">Cada tipo de login usa a sua própria — cadastre a certa no produto certo no Meta for Developers.</p>
           </div>
-          <div className="bg-white/[0.025] border border-white/5 rounded-xl p-4">
-            <p className="text-xs sm:text-sm text-gray-300 break-all font-mono">{metaData?.redirectUri || "—"}</p>
-            <p className="text-[11px] text-gray-600 mt-2">Business login settings → OAuth redirect URIs.</p>
+
+          <div className="space-y-3">
+            <div>
+              <div className="flex items-center justify-between gap-4 mb-1.5">
+                <p className="text-xs font-medium text-gray-400">Login de testador</p>
+                <button onClick={() => copyRedirectUri(metaData?.redirectUri, "Redirect URI")} className="inline-flex items-center gap-1.5 text-xs text-purple-400 hover:text-purple-300">
+                  <Clipboard size={13} /> Copiar
+                </button>
+              </div>
+              <div className="bg-white/[0.025] border border-white/5 rounded-xl p-4">
+                <p className="text-xs sm:text-sm text-gray-300 break-all font-mono">{metaData?.redirectUri || "—"}</p>
+                <p className="text-[11px] text-gray-600 mt-2">Instagram → API setup with Instagram login → Redirect Callback URL.</p>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-4 mb-1.5">
+                <p className="text-xs font-medium text-gray-400">Login Unificado</p>
+                <button onClick={() => copyRedirectUri(metaData?.unifiedRedirectUri, "Redirect URI do Login Unificado")} className="inline-flex items-center gap-1.5 text-xs text-purple-400 hover:text-purple-300">
+                  <Clipboard size={13} /> Copiar
+                </button>
+              </div>
+              <div className="bg-white/[0.025] border border-white/5 rounded-xl p-4">
+                <p className="text-xs sm:text-sm text-gray-300 break-all font-mono">{metaData?.unifiedRedirectUri || "—"}</p>
+                <p className="text-[11px] text-gray-600 mt-2">Configurações do app → Login do Facebook para Empresas → Valid OAuth Redirect URIs.</p>
+              </div>
+            </div>
           </div>
         </section>
 

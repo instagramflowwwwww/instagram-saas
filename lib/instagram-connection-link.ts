@@ -1,7 +1,7 @@
 import { randomBytes } from "crypto"
 import {
   buildAuthorizeUrlForApp,
-  getInstagramRedirectUri,
+  getRedirectUriForApp,
 } from "@/lib/instagram-meta"
 import { prisma } from "@/lib/prisma"
 import { sealPayload } from "@/lib/secure-store"
@@ -40,7 +40,7 @@ export async function createInstagramConnectionLink(params: {
     select: { id: true, expiresAt: true },
   })
 
-  const redirectUri = getInstagramRedirectUri(params.request)
+  const redirectUri = getRedirectUriForApp(app, params.request)
   const state = sealPayload({
     userId: params.userId,
     appConfigId: app.id,

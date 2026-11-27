@@ -5,7 +5,7 @@ import { authOptions } from "@/lib/auth"
 import { ensureDefaultInstagramApp } from "@/lib/instagram-default-app"
 import {
   buildAuthorizeUrlForApp,
-  getInstagramRedirectUri,
+  getRedirectUriForApp,
 } from "@/lib/instagram-meta"
 import { prisma } from "@/lib/prisma"
 import { sealPayload } from "@/lib/secure-store"
@@ -115,7 +115,7 @@ export async function GET(request: NextRequest) {
     return redirectToMetaApp(request, "invalid_username", popupMode)
   }
 
-  const redirectUri = getInstagramRedirectUri(request)
+  const redirectUri = getRedirectUriForApp(app, request)
   const state = sealPayload({
     userId: session.user.id,
     appConfigId: app.id,
