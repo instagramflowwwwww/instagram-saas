@@ -3,6 +3,7 @@ import { getServerSession, type Session } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import {
   fetchInstagramProfile,
+  fetchUnifiedInstagramProfile,
   getInstagramRedirectUri,
   getMetaError,
   type InstagramProfile,
@@ -298,7 +299,7 @@ export async function GET(request: NextRequest) {
         assignedAccounts.map(async (assigned) => {
           let profile: InstagramProfile = {}
           try {
-            profile = await fetchInstagramProfile(systemUserToken, assigned.id)
+            profile = await fetchUnifiedInstagramProfile(systemUserToken, assigned.id)
           } catch {
             // Segue só com id/username — o resto é completado na próxima
             // sincronização de perfil, igual qualquer conta já conectada.

@@ -238,6 +238,33 @@ export async function fetchInstagramProfile(
   )
   url.searchParams.set("fields", INSTAGRAM_PROFILE_FIELDS)
   url.searchParams.set("access_token", accessToken)
+  return fetchInstagramProfileFrom(url)
+}
+
+// Campos do node IG User pela Graph API normal (graph.facebook.com), usada
+// com o token de sistema do Login Unificado — host e lista de campos
+// diferentes da Instagram Platform API acima. Esse node não tem
+// "account_type", por isso fica de fora daqui.
+const UNIFIED_PROFILE_FIELDS = [
+  "username",
+  "name",
+  "profile_picture_url",
+  "followers_count",
+  "follows_count",
+  "media_count",
+].join(",")
+
+export async function fetchUnifiedInstagramProfile(
+  accessToken: string,
+  igUserId: string
+) {
+  const url = new URL(`https://graph.facebook.com/${META_GRAPH_VERSION}/${igUserId}`)
+  url.searchParams.set("fields", UNIFIED_PROFILE_FIELDS)
+  url.searchParams.set("access_token", accessToken)
+  return fetchInstagramProfileFrom(url)
+}
+
+async function fetchInstagramProfileFrom(url: URL) {
 
   const response = await fetchInstagramRequest(url)
   const { payload, raw } = await readJsonResponse(response)

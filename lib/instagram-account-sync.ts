@@ -6,7 +6,11 @@ import {
   maintainInstagramAccounts,
   markInstagramAccountDisconnected,
 } from "@/lib/instagram-account-lifecycle"
-import { fetchInstagramProfile, parseMetaCount } from "@/lib/instagram-meta"
+import {
+  fetchInstagramProfile,
+  fetchUnifiedInstagramProfile,
+  parseMetaCount,
+} from "@/lib/instagram-meta"
 import { prisma } from "@/lib/prisma"
 import { decryptValue } from "@/lib/secure-store"
 
@@ -58,6 +62,21 @@ async function mapWithConcurrency<T, R>(
   return results
 }
 
+// Contas do Login Unificado usam um token de sistema que não resolve "me"
+// em graph.instagram.com — precisam do node explícito em graph.facebook.com
+// (ver lib/instagram-meta.ts). Contas do Login de testador seguem como
+// sempre.
+function fetchProfileForAccount(account: {
+  igUserId: string
+  accessToken: string
+  appConfig: { loginType: string } | null
+}) {
+  if (account.appConfig?.loginType === "unified") {
+    return fetchUnifiedInstagramProfile(account.accessToken, account.igUserId)
+  }
+  return fetchInstagramProfile(account.accessToken)
+}
+
 function normalizeError(error: unknown) {
   return error instanceof Error
     ? error.message
@@ -98,6 +117,7 @@ export async function syncInstagramAccountProfiles(
     where,
     select: {
       id: true,
+      igUserId: true,
       username: true,
       name: true,
       accountType: true,
@@ -105,6 +125,7 @@ export async function syncInstagramAccountProfiles(
       followerCount: true,
       mediaCount: true,
       accessToken: true,
+      appConfig: { select: { loginType: true } },
     },
     orderBy: [
       { profileSyncedAt: { sort: "asc", nulls: "first" } },
@@ -121,7 +142,11 @@ export async function syncInstagramAccountProfiles(
 
       try {
         const accessToken = decryptValue(account.accessToken!)
-        const profile = await fetchInstagramProfile(accessToken)
+        const profile = await fetchProfileForAccount({
+          igUserId: account.igUserId,
+          accessToken,
+          appConfig: account.appConfig,
+        })
         const username = String(profile.username || account.username)
         const followerCount = parseMetaCount(profile.followers_count)
         const mediaCount = parseMetaCount(profile.media_count)
@@ -218,13 +243,24 @@ export async function recoverDisconnectedAccounts(
       appConfigId: { not: null },
       tokenExpiresAt: { gt: now },
     },
-    select: { id: true, username: true, name: true, accessToken: true },
+    select: {
+      id: true,
+      igUserId: true,
+      username: true,
+      name: true,
+      accessToken: true,
+      appConfig: { select: { loginType: true } },
+    },
   })
 
   const results = await mapWithConcurrency(accounts, 4, async (account) => {
     try {
       const accessToken = decryptValue(account.accessToken!)
-      const profile = await fetchInstagramProfile(accessToken)
+      const profile = await fetchProfileForAccount({
+        igUserId: account.igUserId,
+        accessToken,
+        appConfig: account.appConfig,
+      })
 
       await prisma.instagramAccount.update({
         where: { id: account.id },
