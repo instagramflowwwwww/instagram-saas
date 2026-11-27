@@ -30,6 +30,8 @@ type MetaApp = {
   id: string
   appId: string
   name: string | null
+  loginType: "tester" | "unified"
+  unifiedConfigId: string | null
   secretConfigured: boolean
   lastValidatedAt: string | null
   createdAt: string | null
@@ -116,6 +118,8 @@ export default function MetaAppPage() {
   const [accounts, setAccounts] = useState<InstagramAccount[]>([])
   const [appId, setAppId] = useState("")
   const [appSecret, setAppSecret] = useState("")
+  const [loginType, setLoginType] = useState<"tester" | "unified">("tester")
+  const [unifiedConfigId, setUnifiedConfigId] = useState("")
   const [appName, setAppName] = useState("")
   const [editingAppId, setEditingAppId] = useState<string | null>(null)
   const [selectedAppId, setSelectedAppId] = useState("")
@@ -345,17 +349,30 @@ export default function MetaAppPage() {
     setAppId("")
     setAppSecret("")
     setAppName("")
+    setLoginType("tester")
+    setUnifiedConfigId("")
     setShowSecret(false)
   }
 
   const saveApp = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (loginType === "unified" && !unifiedConfigId.trim()) {
+      toast.error("Informe o Config ID do Login Unificado.")
+      return
+    }
     setSaving(true)
     try {
       const response = await fetch("/api/instagram/meta-app", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ configId: editingAppId, appId, appSecret, name: appName }),
+        body: JSON.stringify({
+          configId: editingAppId,
+          appId,
+          appSecret,
+          name: appName,
+          loginType,
+          unifiedConfigId: loginType === "unified" ? unifiedConfigId.trim() : "",
+        }),
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "Não foi possível salvar o App Meta.")
@@ -375,6 +392,8 @@ export default function MetaAppPage() {
     setAppId(app.appId)
     setAppSecret("")
     setAppName(app.name || "")
+    setLoginType(app.loginType === "unified" ? "unified" : "tester")
+    setUnifiedConfigId(app.unifiedConfigId || "")
     setShowSecret(false)
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
@@ -658,6 +677,28 @@ export default function MetaAppPage() {
               </div>
             </div>
 
+            <div>
+              <label className="block text-xs font-medium text-gray-400 mb-1.5">Tipo de login</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLoginType("tester")}
+                  className={`text-left rounded-xl border px-4 py-3 transition-colors ${loginType === "tester" ? "border-purple-500/50 bg-purple-500/[0.06]" : "border-white/10 bg-white/[0.02] hover:bg-white/[0.04]"}`}
+                >
+                  <p className="text-sm font-semibold text-white">Login de testador</p>
+                  <p className="text-[11px] text-gray-500 mt-0.5">Apps antigos, conectando direto pelo Instagram.</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLoginType("unified")}
+                  className={`text-left rounded-xl border px-4 py-3 transition-colors ${loginType === "unified" ? "border-purple-500/50 bg-purple-500/[0.06]" : "border-white/10 bg-white/[0.02] hover:bg-white/[0.04]"}`}
+                >
+                  <p className="text-sm font-semibold text-white">Login Unificado</p>
+                  <p className="text-[11px] text-gray-500 mt-0.5">Apps novos, com Config ID e seleção de portfólio.</p>
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-gray-400 mb-1.5">Instagram App ID</label>
@@ -692,6 +733,26 @@ export default function MetaAppPage() {
                 </div>
               </div>
             </div>
+
+            {loginType === "unified" && (
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1.5">Config ID do Login Unificado</label>
+                <div className="relative">
+                  <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={16} />
+                  <input
+                    value={unifiedConfigId}
+                    onChange={(e) => setUnifiedConfigId(e.target.value.replace(/\D/g, ""))}
+                    required={loginType === "unified"}
+                    inputMode="numeric"
+                    placeholder="ID da configuração em API setup with Unified Login"
+                    className="w-full bg-white/5 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+                <p className="text-[11px] text-gray-600 mt-1.5">
+                  Criado em Meta for Developers → Instagram → API setup with Unified Login. Apps novos: obrigatório; o cliente escolhe o portfólio e as contas do Instagram diretamente na Meta.
+                </p>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-3">
               <button type="submit" disabled={saving} className="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-pink-600 text-white text-sm font-semibold px-5 py-3 rounded-xl hover:opacity-90 disabled:opacity-50">
@@ -763,7 +824,14 @@ export default function MetaAppPage() {
                         {index + 1}
                       </span>
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-white truncate">{getAppLabel(app, index)}</p>
+                        <p className="text-xs font-semibold text-white truncate flex items-center gap-1.5">
+                          {getAppLabel(app, index)}
+                          {app.loginType === "unified" && (
+                            <span className="text-[9px] font-semibold uppercase tracking-wide text-purple-300 bg-purple-500/15 border border-purple-500/30 rounded px-1.5 py-0.5">
+                              Unificado
+                            </span>
+                          )}
+                        </p>
                         <p className="text-[10px] text-gray-500 font-mono truncate">
                           {maskAppId(app.appId)} · {app.accountsCount} conta{app.accountsCount === 1 ? "" : "s"}
                         </p>

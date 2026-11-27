@@ -148,6 +148,12 @@ model InstagramApp {
   metaAppId          String
   name               String?
   appSecretEncrypted String
+  // "tester": fluxo direto de sempre (instagram.com/oauth/authorize, token
+  // de usuário comum, expira e é renovado). "unified": Login Unificado da
+  // Meta (facebook.com/dialog/oauth com config_id), gera token de usuário de
+  // sistema que não expira — exige unifiedConfigId preenchido.
+  loginType          String             @default("tester")
+  unifiedConfigId    String?
   lastValidatedAt    DateTime?
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt

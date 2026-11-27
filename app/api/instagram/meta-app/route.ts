@@ -24,6 +24,8 @@ export async function GET(request: Request) {
       id: true,
       metaAppId: true,
       name: true,
+      loginType: true,
+      unifiedConfigId: true,
       lastValidatedAt: true,
       createdAt: true,
       updatedAt: true,
@@ -37,6 +39,8 @@ export async function GET(request: Request) {
     id: app.id,
     appId: app.metaAppId,
     name: app.name || null,
+    loginType: app.loginType === "unified" ? "unified" : "tester",
+    unifiedConfigId: app.unifiedConfigId || null,
     secretConfigured: true,
     lastValidatedAt: app.lastValidatedAt,
     createdAt: app.createdAt,
@@ -76,10 +80,19 @@ export async function POST(request: Request) {
   const appId = String(body.appId || "").trim()
   const appSecret = String(body.appSecret || "").trim()
   const name = String(body.name || "").trim().slice(0, 50) || null
+  const loginType = body.loginType === "unified" ? "unified" : "tester"
+  const unifiedConfigId = String(body.unifiedConfigId || "").trim()
 
   if (!/^\d{8,}$/.test(appId)) {
     return NextResponse.json(
       { error: "Informe o Instagram App ID correto, usando somente números." },
+      { status: 400 }
+    )
+  }
+
+  if (loginType === "unified" && !unifiedConfigId) {
+    return NextResponse.json(
+      { error: "Informe o Config ID do Login Unificado." },
       { status: 400 }
     )
   }
@@ -136,19 +149,39 @@ export async function POST(request: Request) {
         data: {
           metaAppId: appId,
           name,
+          loginType,
+          unifiedConfigId: loginType === "unified" ? unifiedConfigId : null,
           ...(appSecret ? { appSecretEncrypted: encryptValue(appSecret) } : {}),
           ...(existing.metaAppId !== appId ? { lastValidatedAt: null } : {}),
         },
-        select: { id: true, metaAppId: true, name: true, lastValidatedAt: true, updatedAt: true },
+        select: {
+          id: true,
+          metaAppId: true,
+          name: true,
+          loginType: true,
+          unifiedConfigId: true,
+          lastValidatedAt: true,
+          updatedAt: true,
+        },
       })
     : await prisma.instagramApp.create({
         data: {
           userId: session.user.id,
           metaAppId: appId,
           name,
+          loginType,
+          unifiedConfigId: loginType === "unified" ? unifiedConfigId : null,
           appSecretEncrypted: encryptValue(appSecret),
         },
-        select: { id: true, metaAppId: true, name: true, lastValidatedAt: true, updatedAt: true },
+        select: {
+          id: true,
+          metaAppId: true,
+          name: true,
+          loginType: true,
+          unifiedConfigId: true,
+          lastValidatedAt: true,
+          updatedAt: true,
+        },
       })
 
   return NextResponse.json({
@@ -156,6 +189,8 @@ export async function POST(request: Request) {
     configId: app.id,
     appId: app.metaAppId,
     name: app.name,
+    loginType: app.loginType === "unified" ? "unified" : "tester",
+    unifiedConfigId: app.unifiedConfigId || null,
     lastValidatedAt: app.lastValidatedAt,
     updatedAt: app.updatedAt,
     redirectUri: getInstagramRedirectUri(request),

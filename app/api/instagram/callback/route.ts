@@ -5,7 +5,10 @@ import {
   fetchInstagramProfile,
   getInstagramRedirectUri,
   getMetaError,
+  type InstagramProfile,
   metaErrorMessage,
+  META_GRAPH_VERSION,
+  neverExpiresMarker,
   parseMetaCount,
   readJsonResponse,
 } from "@/lib/instagram-meta"
@@ -210,175 +213,310 @@ export async function GET(request: NextRequest) {
     const appSecret = decryptValue(app.appSecretEncrypted)
     const redirectUri = state.redirectUri || getInstagramRedirectUri(request)
 
-    const tokenResponse = await fetch(
-      "https://api.instagram.com/oauth/access_token",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: new URLSearchParams({
-          client_id: app.metaAppId,
-          client_secret: appSecret,
-          grant_type: "authorization_code",
-          redirect_uri: redirectUri,
-          code,
-        }),
-        cache: "no-store",
-      }
-    )
-
-    const { payload: tokenData, raw: tokenRaw } =
-      await readJsonResponse(tokenResponse)
-
-    if (!tokenResponse.ok || !tokenData?.access_token) {
-      console.error("Instagram token exchange failed", {
-        status: tokenResponse.status,
-        body: tokenRaw.slice(0, 1000),
-      })
-      throw new Error(metaErrorMessage(getMetaError(tokenData)))
+    type ResolvedAccount = {
+      igUserId: string
+      username: string
+      name: string | null
+      accountType: string | null
+      profilePicture: string | null
+      followerCount: number | null
+      mediaCount: number | null
+      accessToken: string
+      tokenExpiresAt: Date
     }
 
-    let accessToken = String(tokenData.access_token)
-    let expiresIn = 3600
+    let resolvedAccounts: ResolvedAccount[]
 
-    const longTokenUrl = new URL(
-      "https://graph.instagram.com/access_token"
-    )
-    longTokenUrl.searchParams.set("grant_type", "ig_exchange_token")
-    longTokenUrl.searchParams.set("client_secret", appSecret)
-    longTokenUrl.searchParams.set("access_token", accessToken)
-
-    const longTokenResponse = await fetch(longTokenUrl, {
-      cache: "no-store",
-    })
-    const { payload: longTokenData, raw: longTokenRaw } =
-      await readJsonResponse(longTokenResponse)
-
-    if (longTokenResponse.ok && longTokenData?.access_token) {
-      accessToken = String(longTokenData.access_token)
-      expiresIn = Number(longTokenData.expires_in || 60 * 24 * 60 * 60)
-    } else {
-      console.warn("Instagram long-lived token exchange failed", {
-        status: longTokenResponse.status,
-        body: longTokenRaw.slice(0, 1000),
-      })
-    }
-
-    const profile = await fetchInstagramProfile(accessToken)
-    const igUserId = String(
-      profile.id || tokenData.user_id || profile.user_id || ""
-    )
-    const username = String(profile.username || "").toLowerCase()
-
-    if (!igUserId || !username) {
-      throw new Error("A Meta não retornou o ID e o usuário da conta.")
-    }
-
-    if (
-      state.expectedUsername &&
-      state.expectedUsername.toLowerCase() !== username
-    ) {
-      await markConnectionRequestFailed(
-        state.connectionRequestId,
-        "wrong_account",
-        `Foi autorizada a conta @${username}, mas o esperado era @${state.expectedUsername}.`
+    if (app.loginType === "unified" && app.unifiedConfigId) {
+      // Login Unificado (config_id): o code é trocado na Graph API normal da
+      // Meta (não na do Instagram), e o token devolvido é de usuário de
+      // sistema — não expira e pode valer pra mais de uma conta liberada
+      // nesta mesma autorização.
+      const tokenUrl = new URL(
+        `https://graph.facebook.com/${META_GRAPH_VERSION}/oauth/access_token`
       )
-      if (isApiFlow) {
-        return apiFlowResponse(
-          "failed",
-          `Você autorizou @${username}, mas o esperado era @${state.expectedUsername}.`
+      tokenUrl.searchParams.set("client_id", app.metaAppId)
+      tokenUrl.searchParams.set("client_secret", appSecret)
+      tokenUrl.searchParams.set("redirect_uri", redirectUri)
+      tokenUrl.searchParams.set("code", code)
+
+      const tokenResponse = await fetch(tokenUrl, { cache: "no-store" })
+      const { payload: tokenData, raw: tokenRaw } =
+        await readJsonResponse(tokenResponse)
+
+      if (!tokenResponse.ok || !tokenData?.access_token) {
+        console.error("Instagram unified token exchange failed", {
+          status: tokenResponse.status,
+          body: tokenRaw.slice(0, 1000),
+        })
+        throw new Error(metaErrorMessage(getMetaError(tokenData)))
+      }
+
+      const systemUserToken = String(tokenData.access_token)
+
+      const assignedUrl = new URL(
+        `https://graph.facebook.com/${META_GRAPH_VERSION}/me/assigned_instagram_accounts`
+      )
+      assignedUrl.searchParams.set("fields", "id,username")
+      assignedUrl.searchParams.set("access_token", systemUserToken)
+
+      const assignedResponse = await fetch(assignedUrl, { cache: "no-store" })
+      const { payload: assignedData, raw: assignedRaw } =
+        await readJsonResponse(assignedResponse)
+
+      if (!assignedResponse.ok || !Array.isArray(assignedData?.data)) {
+        console.error("Instagram unified assigned accounts failed", {
+          status: assignedResponse.status,
+          body: assignedRaw.slice(0, 1000),
+        })
+        throw new Error(metaErrorMessage(getMetaError(assignedData)))
+      }
+
+      let assignedAccounts = (
+        assignedData.data as { id?: string; username?: string }[]
+      ).filter(
+        (entry): entry is { id: string; username: string } =>
+          Boolean(entry.id && entry.username)
+      )
+
+      if (state.expectedUsername) {
+        const expected = state.expectedUsername.toLowerCase()
+        assignedAccounts = assignedAccounts.filter(
+          (entry) => entry.username.toLowerCase() === expected
         )
       }
-      const url = getDashboardUrl(request, popupMode)
-      url.searchParams.set("error", "wrong_account")
-      url.searchParams.set("connected", username)
-      url.searchParams.set("expected", state.expectedUsername)
-      url.searchParams.set("appConfigId", app.id)
-      return NextResponse.redirect(url)
+
+      if (assignedAccounts.length === 0) {
+        throw new Error(
+          state.expectedUsername
+            ? `A conta @${state.expectedUsername} não foi liberada nesta autorização.`
+            : "Nenhuma conta do Instagram foi liberada nesta autorização."
+        )
+      }
+
+      resolvedAccounts = await Promise.all(
+        assignedAccounts.map(async (assigned) => {
+          let profile: InstagramProfile = {}
+          try {
+            profile = await fetchInstagramProfile(systemUserToken, assigned.id)
+          } catch {
+            // Segue só com id/username — o resto é completado na próxima
+            // sincronização de perfil, igual qualquer conta já conectada.
+          }
+          return {
+            igUserId: assigned.id,
+            username: assigned.username.toLowerCase(),
+            name: profile.name ? String(profile.name) : null,
+            accountType: profile.account_type
+              ? String(profile.account_type)
+              : null,
+            profilePicture: profile.profile_picture_url
+              ? String(profile.profile_picture_url)
+              : null,
+            followerCount: parseMetaCount(profile.followers_count),
+            mediaCount: parseMetaCount(profile.media_count),
+            accessToken: systemUserToken,
+            tokenExpiresAt: neverExpiresMarker(),
+          }
+        })
+      )
+    } else {
+      // Login de testador — fluxo direto de sempre, inalterado.
+      const tokenResponse = await fetch(
+        "https://api.instagram.com/oauth/access_token",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({
+            client_id: app.metaAppId,
+            client_secret: appSecret,
+            grant_type: "authorization_code",
+            redirect_uri: redirectUri,
+            code,
+          }),
+          cache: "no-store",
+        }
+      )
+
+      const { payload: tokenData, raw: tokenRaw } =
+        await readJsonResponse(tokenResponse)
+
+      if (!tokenResponse.ok || !tokenData?.access_token) {
+        console.error("Instagram token exchange failed", {
+          status: tokenResponse.status,
+          body: tokenRaw.slice(0, 1000),
+        })
+        throw new Error(metaErrorMessage(getMetaError(tokenData)))
+      }
+
+      let accessToken = String(tokenData.access_token)
+      let expiresIn = 3600
+
+      const longTokenUrl = new URL(
+        "https://graph.instagram.com/access_token"
+      )
+      longTokenUrl.searchParams.set("grant_type", "ig_exchange_token")
+      longTokenUrl.searchParams.set("client_secret", appSecret)
+      longTokenUrl.searchParams.set("access_token", accessToken)
+
+      const longTokenResponse = await fetch(longTokenUrl, {
+        cache: "no-store",
+      })
+      const { payload: longTokenData, raw: longTokenRaw } =
+        await readJsonResponse(longTokenResponse)
+
+      if (longTokenResponse.ok && longTokenData?.access_token) {
+        accessToken = String(longTokenData.access_token)
+        expiresIn = Number(longTokenData.expires_in || 60 * 24 * 60 * 60)
+      } else {
+        console.warn("Instagram long-lived token exchange failed", {
+          status: longTokenResponse.status,
+          body: longTokenRaw.slice(0, 1000),
+        })
+      }
+
+      const profile = await fetchInstagramProfile(accessToken)
+      const igUserId = String(
+        profile.id || tokenData.user_id || profile.user_id || ""
+      )
+      const username = String(profile.username || "").toLowerCase()
+
+      if (!igUserId || !username) {
+        throw new Error("A Meta não retornou o ID e o usuário da conta.")
+      }
+
+      if (
+        state.expectedUsername &&
+        state.expectedUsername.toLowerCase() !== username
+      ) {
+        await markConnectionRequestFailed(
+          state.connectionRequestId,
+          "wrong_account",
+          `Foi autorizada a conta @${username}, mas o esperado era @${state.expectedUsername}.`
+        )
+        if (isApiFlow) {
+          return apiFlowResponse(
+            "failed",
+            `Você autorizou @${username}, mas o esperado era @${state.expectedUsername}.`
+          )
+        }
+        const url = getDashboardUrl(request, popupMode)
+        url.searchParams.set("error", "wrong_account")
+        url.searchParams.set("connected", username)
+        url.searchParams.set("expected", state.expectedUsername)
+        url.searchParams.set("appConfigId", app.id)
+        return NextResponse.redirect(url)
+      }
+
+      resolvedAccounts = [
+        {
+          igUserId,
+          username,
+          name: profile.name ? String(profile.name) : null,
+          accountType: profile.account_type
+            ? String(profile.account_type)
+            : null,
+          profilePicture: profile.profile_picture_url
+            ? String(profile.profile_picture_url)
+            : null,
+          followerCount: parseMetaCount(profile.followers_count),
+          mediaCount: parseMetaCount(profile.media_count),
+          accessToken,
+          tokenExpiresAt: new Date(
+            Date.now() + Math.max(3600, expiresIn) * 1000
+          ),
+        },
+      ]
     }
 
-    const tokenExpiresAt = new Date(
-      Date.now() + Math.max(3600, expiresIn) * 1000
-    )
-
-    const accountData = {
-      appConfigId: app.id,
-      username,
-      name: profile.name ? String(profile.name) : null,
-      accountType: profile.account_type
-        ? String(profile.account_type)
-        : null,
-      profilePicture: profile.profile_picture_url
-        ? String(profile.profile_picture_url)
-        : null,
-      accessToken: encryptValue(accessToken),
-      tokenExpiresAt,
-      followerCount: parseMetaCount(profile.followers_count),
-      mediaCount: parseMetaCount(profile.media_count),
-      connectionType: "official",
-      isActive: true,
-      instagramUsername: null,
-      instagramPassword: null,
-      sessionFilePath: null,
-      lastActiveAt: new Date(),
-      profileSyncedAt: new Date(),
-    }
+    const connectedUsernames: string[] = []
+    let firstAccountId: string | null = null
 
     await prisma.$transaction(async (tx) => {
-      const existingAccount = await tx.instagramAccount.findFirst({
-        where: {
-          userId: state.userId,
-          igUserId,
-        },
-        select: { id: true },
-      })
+      for (const resolved of resolvedAccounts) {
+        const accountData = {
+          appConfigId: app.id,
+          username: resolved.username,
+          name: resolved.name,
+          accountType: resolved.accountType,
+          profilePicture: resolved.profilePicture,
+          accessToken: encryptValue(resolved.accessToken),
+          tokenExpiresAt: resolved.tokenExpiresAt,
+          followerCount: resolved.followerCount,
+          mediaCount: resolved.mediaCount,
+          connectionType: "official",
+          isActive: true,
+          instagramUsername: null,
+          instagramPassword: null,
+          sessionFilePath: null,
+          lastActiveAt: new Date(),
+          profileSyncedAt: new Date(),
+        }
 
-      const account = existingAccount
-        ? await tx.instagramAccount.update({
-            where: { id: existingAccount.id },
-            data: accountData,
-            select: { id: true },
-          })
-        : await tx.instagramAccount.create({
-            data: {
-              userId: state.userId,
-              igUserId,
-              ...accountData,
-            },
-            select: { id: true },
-          })
+        const existingAccount = await tx.instagramAccount.findFirst({
+          where: {
+            userId: state.userId,
+            igUserId: resolved.igUserId,
+          },
+          select: { id: true },
+        })
+
+        const account = existingAccount
+          ? await tx.instagramAccount.update({
+              where: { id: existingAccount.id },
+              data: accountData,
+              select: { id: true },
+            })
+          : await tx.instagramAccount.create({
+              data: {
+                userId: state.userId,
+                igUserId: resolved.igUserId,
+                ...accountData,
+              },
+              select: { id: true },
+            })
+
+        connectedUsernames.push(resolved.username)
+        if (!firstAccountId) firstAccountId = account.id
+      }
 
       await tx.instagramApp.update({
         where: { id: app.id },
         data: { lastValidatedAt: new Date() },
       })
 
-      if (state.connectionRequestId) {
+      if (state.connectionRequestId && firstAccountId) {
         try {
           await tx.apiConnectionRequest.update({
             where: { id: state.connectionRequestId },
             data: {
               status: "connected",
-              instagramAccountId: account.id,
-              connectedUsername: username,
+              instagramAccountId: firstAccountId,
+              connectedUsername: connectedUsernames.join(", "),
             },
           })
         } catch {
           // best-effort: não deixa a checagem de status quebrar a conexão
         }
       }
-
-      return account
     })
 
+    const summaryUsername = connectedUsernames.join(", ")
+
     if (isApiFlow) {
-      return apiFlowResponse("connected", `Conta @${username} conectada com sucesso.`)
+      return apiFlowResponse(
+        "connected",
+        connectedUsernames.length > 1
+          ? `${connectedUsernames.length} contas conectadas com sucesso: @${connectedUsernames.join(", @")}.`
+          : `Conta @${summaryUsername} conectada com sucesso.`
+      )
     }
 
     const url = getDashboardUrl(request, popupMode)
     url.searchParams.set("success", "connected")
-    url.searchParams.set("username", username)
+    url.searchParams.set("username", summaryUsername)
     url.searchParams.set("appConfigId", app.id)
     return NextResponse.redirect(url)
   } catch (error) {

@@ -4,11 +4,26 @@ import { fetchInstagramRequest } from "@/lib/instagram-http"
 export const INSTAGRAM_GRAPH_VERSION =
   process.env.INSTAGRAM_GRAPH_VERSION || "v25.0"
 
+// Versão da Graph API "normal" da Meta (graph.facebook.com), usada só pelo
+// Login Unificado — separada da versão da Instagram Platform API acima
+// porque são produtos/hosts diferentes e evoluem em ritmos distintos.
+export const META_GRAPH_VERSION = process.env.META_GRAPH_VERSION || "v27.0"
+
 export const INSTAGRAM_SCOPES = [
   "instagram_business_basic",
   "instagram_business_content_publish",
   "instagram_business_manage_insights",
 ]
+
+// Marca "nunca expira" para tokens de usuário de sistema (Login Unificado).
+// Em vez de tornar tokenExpiresAt opcional em toda a lógica de ciclo de vida
+// que já assume uma data concreta (ver isInstagramAccountUsable e
+// maintainInstagramAccounts em lib/instagram-account-lifecycle.ts), usa uma
+// data 100 anos no futuro — nunca vence na prática, sem exigir mudança
+// nenhuma nessas checagens já existentes.
+export function neverExpiresMarker() {
+  return new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000)
+}
 
 export type MetaApiError = {
   message: string
@@ -72,6 +87,47 @@ export function buildInstagramAuthorizeUrl(params: {
   url.searchParams.set("scope", INSTAGRAM_SCOPES.join(","))
   url.searchParams.set("state", params.state)
   return url.toString()
+}
+
+// Login Unificado (Business Login for Instagram, config_id): o dialog é o
+// do Facebook, não o do Instagram, e as permissões já vêm embutidas na
+// configuração (config_id) — por isso não leva "scope" aqui.
+export function buildInstagramUnifiedAuthorizeUrl(params: {
+  metaAppId: string
+  unifiedConfigId: string
+  redirectUri: string
+  state: string
+}) {
+  const url = new URL("https://www.facebook.com/dialog/oauth")
+  url.searchParams.set("client_id", params.metaAppId)
+  url.searchParams.set("config_id", params.unifiedConfigId)
+  url.searchParams.set("redirect_uri", params.redirectUri)
+  url.searchParams.set("response_type", "code")
+  url.searchParams.set("state", params.state)
+  return url.toString()
+}
+
+// Escolhe qual dialog de autorização usar conforme o tipo de login
+// configurado no App Meta — único ponto que decide isso, usado tanto pelo
+// fluxo normal do dashboard quanto pelo link de conexão rápida.
+export function buildAuthorizeUrlForApp(params: {
+  app: { metaAppId: string; loginType: string; unifiedConfigId: string | null }
+  redirectUri: string
+  state: string
+}) {
+  if (params.app.loginType === "unified" && params.app.unifiedConfigId) {
+    return buildInstagramUnifiedAuthorizeUrl({
+      metaAppId: params.app.metaAppId,
+      unifiedConfigId: params.app.unifiedConfigId,
+      redirectUri: params.redirectUri,
+      state: params.state,
+    })
+  }
+  return buildInstagramAuthorizeUrl({
+    metaAppId: params.app.metaAppId,
+    redirectUri: params.redirectUri,
+    state: params.state,
+  })
 }
 
 export function getMetaError(payload: unknown): MetaApiError | null {
@@ -169,9 +225,16 @@ export function parseMetaCount(value: unknown) {
   return null
 }
 
-export async function fetchInstagramProfile(accessToken: string) {
+// Sem igUserId, usa o alias "me" (token de usuário comum, uma conta por
+// token — fluxo de testador). Com igUserId, busca o nó explícito — necessário
+// no Login Unificado, onde um único token de sistema pode enxergar várias
+// contas e "me" não resolveria pra nenhuma delas em particular.
+export async function fetchInstagramProfile(
+  accessToken: string,
+  igUserId?: string
+) {
   const url = new URL(
-    `https://graph.instagram.com/${INSTAGRAM_GRAPH_VERSION}/me`
+    `https://graph.instagram.com/${INSTAGRAM_GRAPH_VERSION}/${igUserId || "me"}`
   )
   url.searchParams.set("fields", INSTAGRAM_PROFILE_FIELDS)
   url.searchParams.set("access_token", accessToken)

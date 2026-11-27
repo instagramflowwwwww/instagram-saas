@@ -4,7 +4,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { ensureDefaultInstagramApp } from "@/lib/instagram-default-app"
 import {
-  buildInstagramAuthorizeUrl,
+  buildAuthorizeUrlForApp,
   getInstagramRedirectUri,
 } from "@/lib/instagram-meta"
 import { prisma } from "@/lib/prisma"
@@ -37,7 +37,13 @@ export async function GET(request: NextRequest) {
     request.nextUrl.searchParams.get("appConfigId") || ""
   ).trim()
 
-  let app: { id: string; metaAppId: string } | null = null
+  type OAuthStartApp = {
+    id: string
+    metaAppId: string
+    loginType: string
+    unifiedConfigId: string | null
+  }
+  let app: OAuthStartApp | null = null
 
   if (requestedAppConfigId) {
     app = await prisma.instagramApp.findFirst({
@@ -48,6 +54,8 @@ export async function GET(request: NextRequest) {
       select: {
         id: true,
         metaAppId: true,
+        loginType: true,
+        unifiedConfigId: true,
       },
     })
     if (!app) {
@@ -62,6 +70,8 @@ export async function GET(request: NextRequest) {
       select: {
         id: true,
         metaAppId: true,
+        loginType: true,
+        unifiedConfigId: true,
         _count: { select: { accounts: true } },
       },
     })
@@ -78,6 +88,8 @@ export async function GET(request: NextRequest) {
           select: {
             id: true,
             metaAppId: true,
+            loginType: true,
+            unifiedConfigId: true,
             _count: { select: { accounts: true } },
           },
         })
@@ -114,8 +126,8 @@ export async function GET(request: NextRequest) {
     expiresAt: Date.now() + 10 * 60 * 1000,
   })
 
-  const authorizeUrl = buildInstagramAuthorizeUrl({
-    metaAppId: app.metaAppId,
+  const authorizeUrl = buildAuthorizeUrlForApp({
+    app,
     redirectUri,
     state,
   })

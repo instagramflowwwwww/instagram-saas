@@ -1,6 +1,6 @@
 import { randomBytes } from "crypto"
 import {
-  buildInstagramAuthorizeUrl,
+  buildAuthorizeUrlForApp,
   getInstagramRedirectUri,
 } from "@/lib/instagram-meta"
 import { prisma } from "@/lib/prisma"
@@ -22,7 +22,7 @@ export async function createInstagramConnectionLink(params: {
 }) {
   const app = await prisma.instagramApp.findFirst({
     where: { id: params.appConfigId, userId: params.userId },
-    select: { id: true, metaAppId: true },
+    select: { id: true, metaAppId: true, loginType: true, unifiedConfigId: true },
   })
 
   if (!app) return { error: "app_not_found" as const }
@@ -51,8 +51,8 @@ export async function createInstagramConnectionLink(params: {
     expiresAt: expiresAt.getTime(),
   })
 
-  const authorizeUrl = buildInstagramAuthorizeUrl({
-    metaAppId: app.metaAppId,
+  const authorizeUrl = buildAuthorizeUrlForApp({
+    app,
     redirectUri,
     state,
   })
