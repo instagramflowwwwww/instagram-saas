@@ -6,6 +6,7 @@ import {
 import {
   getMetaError,
   INSTAGRAM_GRAPH_VERSION,
+  META_GRAPH_VERSION,
   metaErrorMessage,
   readJsonResponse,
 } from "@/lib/instagram-meta"
@@ -18,7 +19,19 @@ import { decryptValue, encryptValue } from "@/lib/secure-store"
 // verifica vídeos virais em segundo plano — para não existirem duas
 // implementações do mesmo fetch/parse/cache podendo divergir com o tempo.
 
-const GRAPH_BASE = `https://graph.instagram.com/${INSTAGRAM_GRAPH_VERSION}`
+const TESTER_GRAPH_BASE = `https://graph.instagram.com/${INSTAGRAM_GRAPH_VERSION}`
+const UNIFIED_GRAPH_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`
+
+// Login Unificado usa a Graph API normal da Meta (token de usuário de
+// sistema) em vez da Instagram Platform API do Login de testador — mesma
+// separação de host já confirmada pro node de perfil e pra publicação
+// (ver lib/instagram-meta.ts e lib/instagram-publisher.ts). Batendo no host
+// errado, a Meta devolve "token inválido" (código 190), que o resto deste
+// arquivo lê como sinal de conta desconectada — por isso é essencial nunca
+// esquecer de passar o loginType certo pra cada conta aqui.
+export function graphBaseForLoginType(loginType: string | null | undefined) {
+  return loginType === "unified" ? UNIFIED_GRAPH_BASE : TESTER_GRAPH_BASE
+}
 const TOKEN_REFRESH_WINDOW = 7 * 24 * 60 * 60 * 1000
 const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000
 const DEFAULT_ERROR_CACHE_TTL_MS = 60 * 1000
@@ -60,6 +73,7 @@ export type OfficialAccount = {
   id: string
   accessToken: string | null
   tokenExpiresAt: Date | null
+  loginType: string
 }
 
 export type PerformanceLog = {
@@ -86,6 +100,7 @@ export type PerformanceLog = {
     profilePicture: string | null
     accessToken: string | null
     tokenExpiresAt: Date | null
+    appConfig: { loginType: string } | null
   }
 }
 
@@ -195,6 +210,12 @@ export async function refreshAccessTokenIfNeeded(account: OfficialAccount) {
   }
 
   let token = decryptValue(account.accessToken)
+
+  // Token de usuário de sistema do Login Unificado não expira e não tem
+  // endpoint de renovação equivalente a este, específico do Login de
+  // testador — chamá-lo com esse token só devolveria erro.
+  if (account.loginType === "unified") return token
+
   let expiresAt = account.tokenExpiresAt
   const needsRefresh =
     !expiresAt || expiresAt.getTime() - Date.now() <= TOKEN_REFRESH_WINDOW
@@ -249,7 +270,8 @@ export async function refreshAccessTokenIfNeeded(account: OfficialAccount) {
 async function fetchMedia(
   mediaId: string,
   accessToken: string,
-  accountId: string
+  accountId: string,
+  graphBase: string
 ) {
   const fieldSets = [
     "id,like_count,comments_count,media_type,media_product_type,permalink,timestamp",
@@ -259,7 +281,7 @@ async function fetchMedia(
   let lastError = "Não foi possível carregar os dados da publicação."
 
   for (const fields of fieldSets) {
-    const url = new URL(`${GRAPH_BASE}/${mediaId}`)
+    const url = new URL(`${graphBase}/${mediaId}`)
     url.searchParams.set("fields", fields)
     url.searchParams.set("access_token", accessToken)
 
@@ -286,9 +308,10 @@ async function requestInsightMetric(
   accessToken: string,
   metric: string,
   accountId: string,
-  withMetricType: boolean
+  withMetricType: boolean,
+  graphBase: string
 ) {
-  const url = new URL(`${GRAPH_BASE}/${mediaId}/insights`)
+  const url = new URL(`${graphBase}/${mediaId}/insights`)
   url.searchParams.set("metric", metric)
   url.searchParams.set("access_token", accessToken)
   if (withMetricType) url.searchParams.set("metric_type", "total_value")
@@ -316,14 +339,16 @@ async function fetchInsightMetric(
   mediaId: string,
   accessToken: string,
   metric: string,
-  accountId: string
+  accountId: string,
+  graphBase: string
 ) {
   const primary = await requestInsightMetric(
     mediaId,
     accessToken,
     metric,
     accountId,
-    true
+    true,
+    graphBase
   )
 
   if (!primary.error) return primary.value
@@ -338,7 +363,8 @@ async function fetchInsightMetric(
     accessToken,
     metric,
     accountId,
-    false
+    false,
+    graphBase
   )
 
   if (!fallback.error) return fallback.value
@@ -348,7 +374,8 @@ async function fetchInsightMetric(
 async function fetchViews(
   mediaId: string,
   accessToken: string,
-  accountId: string
+  accountId: string,
+  graphBase: string
 ) {
   const metrics = ["views", "total_views"]
 
@@ -358,7 +385,8 @@ async function fetchViews(
         mediaId,
         accessToken,
         metric,
-        accountId
+        accountId,
+        graphBase
       )
       if (value !== null) return { value, metric }
     } catch (error) {
@@ -438,6 +466,7 @@ export async function refreshPerformanceLogs(
         id: accountId,
         accessToken: log.instagramAccount.accessToken,
         tokenExpiresAt: log.instagramAccount.tokenExpiresAt,
+        loginType: log.instagramAccount.appConfig?.loginType || "tester",
       })
       tokenPromises.set(accountId, promise)
       return promise
@@ -454,10 +483,11 @@ export async function refreshPerformanceLogs(
             throw new Error("Publicação sem ID oficial da Meta.")
           }
 
+          const graphBase = graphBaseForLoginType(log.instagramAccount.appConfig?.loginType)
           const accessToken = await getAccessToken(log)
           const [media, views] = await Promise.all([
-            fetchMedia(log.mediaId, accessToken, log.instagramAccount.id),
-            fetchViews(log.mediaId, accessToken, log.instagramAccount.id),
+            fetchMedia(log.mediaId, accessToken, log.instagramAccount.id, graphBase),
+            fetchViews(log.mediaId, accessToken, log.instagramAccount.id, graphBase),
           ])
 
           const result: PerformanceResult = {
@@ -532,6 +562,7 @@ export type StoryLog = {
     profilePicture: string | null
     accessToken: string | null
     tokenExpiresAt: Date | null
+    appConfig: { loginType: string } | null
   }
 }
 
@@ -565,9 +596,10 @@ export type LiveStoryMedia = {
 export async function fetchLiveStoryMedia(
   igUserId: string,
   token: string,
-  accountId: string
+  accountId: string,
+  graphBase: string
 ): Promise<LiveStoryMedia[]> {
-  const url = new URL(`${GRAPH_BASE}/${igUserId}/stories`)
+  const url = new URL(`${graphBase}/${igUserId}/stories`)
   url.searchParams.set("fields", "id,media_type,media_product_type,timestamp")
   url.searchParams.set("access_token", token)
 
@@ -600,11 +632,12 @@ export async function fetchLiveStoryMedia(
 export async function fetchStoryViews(
   mediaId: string,
   accessToken: string,
-  accountId: string
+  accountId: string,
+  graphBase: string
 ) {
   for (const metric of ["views", "impressions"]) {
     try {
-      const value = await fetchInsightMetric(mediaId, accessToken, metric, accountId)
+      const value = await fetchInsightMetric(mediaId, accessToken, metric, accountId, graphBase)
       if (value !== null) return { value, metric }
     } catch (error) {
       const metaCode = (error as Error & { metaCode?: number }).metaCode
@@ -630,6 +663,7 @@ export async function refreshStoryPerformance(
       id: accountId,
       accessToken: log.instagramAccount.accessToken,
       tokenExpiresAt: log.instagramAccount.tokenExpiresAt,
+      loginType: log.instagramAccount.appConfig?.loginType || "tester",
     })
     tokenPromises.set(accountId, promise)
     return promise
@@ -662,8 +696,9 @@ export async function refreshStoryPerformance(
     }
 
     try {
+      const graphBase = graphBaseForLoginType(log.instagramAccount.appConfig?.loginType)
       const accessToken = await getAccessToken(log)
-      const views = await fetchStoryViews(log.mediaId, accessToken, log.instagramAccount.id)
+      const views = await fetchStoryViews(log.mediaId, accessToken, log.instagramAccount.id, graphBase)
 
       await prisma.postLog.update({
         where: { id: log.id },

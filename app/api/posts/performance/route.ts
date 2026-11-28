@@ -149,6 +149,7 @@ export async function GET(request: Request) {
             profilePicture: true,
             accessToken: true,
             tokenExpiresAt: true,
+            appConfig: { select: { loginType: true } },
           },
         },
       },

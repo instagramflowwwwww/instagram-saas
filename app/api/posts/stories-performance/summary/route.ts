@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import {
   fetchLiveStoryMedia,
   fetchStoryViews,
+  graphBaseForLoginType,
   refreshAccessTokenIfNeeded,
 } from "@/lib/instagram-performance"
 
@@ -98,24 +99,33 @@ export async function GET(request: Request) {
         tokenExpiresAt: { gt: new Date() },
         ...(accountIds?.length ? { id: { in: accountIds } } : {}),
       },
-      select: { id: true, igUserId: true, accessToken: true, tokenExpiresAt: true },
+      select: {
+        id: true,
+        igUserId: true,
+        accessToken: true,
+        tokenExpiresAt: true,
+        appConfig: { select: { loginType: true } },
+      },
     })
 
     const results = await Promise.all(
       usableAccounts.map(async (account) => {
         try {
+          const loginType = account.appConfig?.loginType || "tester"
+          const graphBase = graphBaseForLoginType(loginType)
           const token = await refreshAccessTokenIfNeeded({
             id: account.id,
             accessToken: account.accessToken,
             tokenExpiresAt: account.tokenExpiresAt,
+            loginType,
           })
-          const liveStories = await fetchLiveStoryMedia(account.igUserId, token, account.id)
+          const liveStories = await fetchLiveStoryMedia(account.igUserId, token, account.id, graphBase)
 
           const fresh = liveStories.filter((story) => !trackedMediaIds.has(story.id))
           return await Promise.all(
             fresh.map(async (story) => {
               try {
-                const views = await fetchStoryViews(story.id, token, account.id)
+                const views = await fetchStoryViews(story.id, token, account.id, graphBase)
                 return { viewsCount: views.value }
               } catch {
                 return { viewsCount: null }

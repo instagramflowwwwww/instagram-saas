@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import {
   fetchLiveStoryMedia,
   fetchStoryViews,
+  graphBaseForLoginType,
   refreshAccessTokenIfNeeded,
   refreshStoryPerformance,
   storyExpiresAt,
@@ -68,6 +69,7 @@ export async function GET(request: Request) {
           profilePicture: true,
           accessToken: true,
           tokenExpiresAt: true,
+          appConfig: { select: { loginType: true } },
         },
       },
     },
@@ -97,6 +99,7 @@ export async function GET(request: Request) {
       profilePicture: true,
       accessToken: true,
       tokenExpiresAt: true,
+      appConfig: { select: { loginType: true } },
     },
   })
 
@@ -106,12 +109,14 @@ export async function GET(request: Request) {
     await Promise.all(
       usableAccounts.map(async (account) => {
         try {
+          const loginType = account.appConfig?.loginType || "tester"
           const token = await refreshAccessTokenIfNeeded({
             id: account.id,
             accessToken: account.accessToken,
             tokenExpiresAt: account.tokenExpiresAt,
+            loginType,
           })
-          const liveStories = await fetchLiveStoryMedia(account.igUserId, token, account.id)
+          const liveStories = await fetchLiveStoryMedia(account.igUserId, token, account.id, graphBaseForLoginType(loginType))
 
           for (const story of liveStories) {
             if (trackedMediaIds.has(story.id)) continue // já coberto pelo rastreamento próprio
@@ -174,13 +179,15 @@ export async function GET(request: Request) {
       if (!account) return publicShape
 
       try {
+        const loginType = account.appConfig?.loginType || "tester"
         const token = await refreshAccessTokenIfNeeded({
           id: account.id,
           accessToken: account.accessToken,
           tokenExpiresAt: account.tokenExpiresAt,
+          loginType,
         })
         const mediaId = publicShape.id.replace(/^live-/, "")
-        const views = await fetchStoryViews(mediaId, token, account.id)
+        const views = await fetchStoryViews(mediaId, token, account.id, graphBaseForLoginType(loginType))
         return { ...publicShape, viewsCount: views.value, viewsMetric: views.metric }
       } catch (error) {
         return {

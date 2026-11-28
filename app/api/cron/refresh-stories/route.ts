@@ -60,6 +60,7 @@ export async function POST(request: Request) {
             profilePicture: true,
             accessToken: true,
             tokenExpiresAt: true,
+            appConfig: { select: { loginType: true } },
           },
         },
       },
