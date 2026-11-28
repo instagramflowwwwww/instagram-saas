@@ -9,6 +9,7 @@ import {
 import {
   getMetaError,
   INSTAGRAM_GRAPH_VERSION,
+  META_GRAPH_VERSION,
   metaErrorMessage,
   readJsonResponse,
 } from "@/lib/instagram-meta"
@@ -35,9 +36,21 @@ type OfficialAccount = {
   appConfigId: string | null
   connectionType: string
   isActive: boolean
+  appConfig: { loginType: string } | null
 }
 
-const GRAPH_BASE = `https://graph.instagram.com/${INSTAGRAM_GRAPH_VERSION}`
+const TESTER_GRAPH_BASE = `https://graph.instagram.com/${INSTAGRAM_GRAPH_VERSION}`
+const UNIFIED_GRAPH_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`
+
+// Login Unificado usa a Graph API normal da Meta (token de usuário de
+// sistema), não a Instagram Platform API do Login de testador — mesma
+// separação de host já confirmada pro node de perfil (ver
+// fetchUnifiedInstagramProfile em lib/instagram-meta.ts).
+function graphBaseForAccount(account: OfficialAccount) {
+  return account.appConfig?.loginType === "unified"
+    ? UNIFIED_GRAPH_BASE
+    : TESTER_GRAPH_BASE
+}
 const TOKEN_REFRESH_WINDOW = 7 * 24 * 60 * 60 * 1000
 const WAIT_INTERVAL = 3_000
 // 30 × 3s = 90s de espera pela Meta processar a mídia (era 20 × 3s = 60s).
@@ -98,11 +111,12 @@ async function mapWithConcurrency<T, R>(
 }
 
 async function metaRequest(
+  graphBase: string,
   path: string,
   accountId: string,
   options: RequestInit & { searchParams?: Record<string, string> } = {}
 ) {
-  const url = new URL(`${GRAPH_BASE}/${path.replace(/^\//, "")}`)
+  const url = new URL(`${graphBase}/${path.replace(/^\//, "")}`)
 
   Object.entries(options.searchParams || {}).forEach(([key, value]) => {
     url.searchParams.set(key, value)
@@ -215,6 +229,7 @@ async function replacePostLogSafely(params: {
 async function ensurePublishingQuota(account: OfficialAccount, token: string) {
   try {
     const payload = await metaRequest(
+      graphBaseForAccount(account),
       `${account.igUserId}/content_publishing_limit`,
       account.id,
       {
@@ -274,6 +289,12 @@ async function refreshAccessTokenIfNeeded(account: OfficialAccount) {
   }
 
   let token = decryptValue(account.accessToken)
+
+  // Token de usuário de sistema do Login Unificado não expira e não tem
+  // endpoint de renovação equivalente — "ig_refresh_token" é específico do
+  // Login de testador e rejeitaria esse token.
+  if (account.appConfig?.loginType === "unified") return token
+
   let expiresAt = account.tokenExpiresAt
   const needsRefresh =
     !expiresAt || expiresAt.getTime() - Date.now() <= TOKEN_REFRESH_WINDOW
@@ -349,6 +370,7 @@ async function createContainer(params: {
   }
 
   const payload = await metaRequest(
+    graphBaseForAccount(params.account),
     `${params.account.igUserId}/media`,
     params.account.id,
     {
@@ -363,12 +385,12 @@ async function createContainer(params: {
 }
 
 async function waitUntilReady(
+  account: OfficialAccount,
   containerId: string,
-  token: string,
-  accountId: string
+  token: string
 ) {
   for (let attempt = 0; attempt < MAX_STATUS_CHECKS; attempt += 1) {
-    const payload = await metaRequest(containerId, accountId, {
+    const payload = await metaRequest(graphBaseForAccount(account), containerId, account.id, {
       searchParams: {
         fields: "status_code,status",
         access_token: token,
@@ -399,6 +421,7 @@ async function publishContainer(
   token: string
 ) {
   const payload = await metaRequest(
+    graphBaseForAccount(account),
     `${account.igUserId}/media_publish`,
     account.id,
     {
@@ -463,7 +486,7 @@ async function publishToAccount(params: {
         publicationType: params.post.publicationType,
       })
 
-      await waitUntilReady(containerId, token, params.account.id)
+      await waitUntilReady(params.account, containerId, token)
       stage = "publish"
       const mediaId = await publishContainer(params.account, containerId, token)
 
@@ -555,6 +578,7 @@ export async function publishExistingPost(params: {
         appConfigId: true,
         connectionType: true,
         isActive: true,
+        appConfig: { select: { loginType: true } },
       },
     }),
     prisma.postLog.findMany({
