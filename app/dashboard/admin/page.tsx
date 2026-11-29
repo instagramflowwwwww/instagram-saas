@@ -129,6 +129,7 @@ export default function AdminPage() {
   const [savingCustomPrice, setSavingCustomPrice] = useState(false)
   const [activeTab, setActiveTab] = useState<"health" | "users">("health")
   const [togglingDefaultAppId, setTogglingDefaultAppId] = useState<string | null>(null)
+  const [togglingDefaultAppAll, setTogglingDefaultAppAll] = useState(false)
 
   const loadData = useCallback(async (notifySuccess = false) => {
     try {
@@ -347,6 +348,35 @@ export default function AdminPage() {
     }
   }
 
+  const toggleDefaultAppForEveryone = async (blocked: boolean) => {
+    const confirmed = await confirmToast(
+      blocked
+        ? "Bloquear o App Padrão pra todo mundo? Ninguém mais vai conseguir conectar contas novas com ele — só quem já tem conta conectada continua publicando normalmente."
+        : "Liberar o App Padrão de novo pra todo mundo?",
+      { confirmLabel: blocked ? "Bloquear pra todo mundo" : "Liberar pra todo mundo", danger: blocked }
+    )
+    if (!confirmed) return
+
+    setTogglingDefaultAppAll(true)
+    try {
+      const response = await fetch("/api/admin/default-app", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ blocked }),
+      })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.error || "Não foi possível atualizar.")
+      toast.success(payload.message || "Atualizado.")
+      await loadData()
+    } catch (requestError) {
+      toast.error(
+        requestError instanceof Error ? requestError.message : "Não foi possível atualizar."
+      )
+    } finally {
+      setTogglingDefaultAppAll(false)
+    }
+  }
+
   const filteredUsers = useMemo(() => {
     if (!data) return []
     let users =
@@ -483,6 +513,19 @@ export default function AdminPage() {
             <p className="mt-1 text-xs text-gray-500">
               Cadastros pendentes aparecem primeiro.
             </p>
+            <button
+              onClick={() => toggleDefaultAppForEveryone(true)}
+              disabled={togglingDefaultAppAll}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-red-500/10 px-2.5 py-1.5 text-[11px] font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+              title="Bloqueia conexões novas com o App Padrão compartilhado e remove a linha de quem não estiver usando"
+            >
+              {togglingDefaultAppAll ? (
+                <Loader2 size={12} className="animate-spin" />
+              ) : (
+                <ShieldOff size={12} />
+              )}
+              Bloquear App Padrão pra todo mundo
+            </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
