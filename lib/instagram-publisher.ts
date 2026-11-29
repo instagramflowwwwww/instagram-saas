@@ -75,12 +75,75 @@ const MEDIA_PROCESSING_RETRY_MS = 3 * 60 * 1000
 // contas de um usuário, sem precisar dividir em várias.
 const ACCOUNT_CONCURRENCY = 550
 const DEFAULT_PUBLISH_LIMIT_RETRY_MS = 24 * 60 * 60 * 1000
+// Limite temporário de taxa da própria API da Meta (código 4/17/32) — bem
+// mais curto que o limite diário de publicação acima, porque costuma
+// liberar sozinho dentro de uma hora.
+const RATE_LIMIT_RETRY_MS = 20 * 60 * 1000
+
+// Freio preventivo: a Meta manda, em toda resposta, um cabeçalho dizendo
+// quanto % do limite de taxa já foi usado — dá pra parar ANTES do bloqueio
+// de verdade, em vez de só reagir depois (código 4/17/32 acima). São dois
+// cabeçalhos possíveis conforme o tipo de token: "X-App-Usage" (chamada
+// plana, usada por token de usuário comum — Login de testador) e
+// "X-Business-Use-Case-Usage" (por objeto de negócio, usada por token de
+// usuário de sistema — Login Unificado). Sem confirmação 100% de qual
+// aparece em qual host na prática, lê os dois — o que a Meta não mandar
+// simplesmente não aparece na resposta, sem erro.
+const USAGE_THROTTLE_THRESHOLD = 90
+const USAGE_STALE_MS = 5 * 60 * 1000
+let sharedUsage: { percent: number; recordedAt: number } = { percent: 0, recordedAt: 0 }
+
+function currentSharedUsagePercent() {
+  if (Date.now() - sharedUsage.recordedAt > USAGE_STALE_MS) return 0
+  return sharedUsage.percent
+}
+
+function recordUsageFromResponse(response: Response) {
+  const record = (percent: number) => {
+    if (Number.isFinite(percent) && percent > sharedUsage.percent) {
+      sharedUsage = { percent, recordedAt: Date.now() }
+    } else {
+      sharedUsage = { ...sharedUsage, recordedAt: Date.now() }
+    }
+  }
+
+  try {
+    const appUsage = response.headers.get("x-app-usage")
+    if (appUsage) {
+      const parsed = JSON.parse(appUsage) as Record<string, number>
+      record(Math.max(parsed.call_count || 0, parsed.total_cputime || 0, parsed.total_time || 0))
+    }
+  } catch {
+    // cabeçalho ausente ou em formato inesperado — ignora, não é crítico
+  }
+
+  try {
+    const bucUsage = response.headers.get("x-business-use-case-usage")
+    if (bucUsage) {
+      const parsed = JSON.parse(bucUsage) as Record<
+        string,
+        Array<{ type?: string; call_count?: number; total_cputime?: number; total_time?: number }>
+      >
+      for (const entries of Object.values(parsed)) {
+        for (const entry of entries) {
+          if (entry.type && entry.type !== "instagram") continue
+          record(
+            Math.max(entry.call_count || 0, entry.total_cputime || 0, entry.total_time || 0)
+          )
+        }
+      }
+    }
+  } catch {
+    // idem
+  }
+}
 
 type InstagramOperationError = Error & {
   metaCode?: number
   metaSubcode?: number
   httpStatus?: number
   retryAfterMs?: number
+  isProactiveThrottle?: boolean
 }
 
 function sleep(ms: number) {
@@ -116,6 +179,15 @@ async function metaRequest(
   accountId: string,
   options: RequestInit & { searchParams?: Record<string, string> } = {}
 ) {
+  if (currentSharedUsagePercent() >= USAGE_THROTTLE_THRESHOLD) {
+    const error = new Error(
+      "Perto do limite de taxa da API da Meta — aguardando liberar antes de continuar."
+    ) as InstagramOperationError
+    error.retryAfterMs = RATE_LIMIT_RETRY_MS
+    error.isProactiveThrottle = true
+    throw error
+  }
+
   const url = new URL(`${graphBase}/${path.replace(/^\//, "")}`)
 
   Object.entries(options.searchParams || {}).forEach(([key, value]) => {
@@ -124,6 +196,7 @@ async function metaRequest(
 
   const { searchParams: _searchParams, ...requestOptions } = options
   const response = await fetchInstagramRequest(url, requestOptions)
+  recordUsageFromResponse(response)
   const { payload, raw } = await readJsonResponse(response)
 
   if (!response.ok || !payload) {
@@ -139,6 +212,16 @@ async function metaRequest(
     error.httpStatus = response.status
     if (metaError?.code === 9 && metaError.error_subcode === 2207042) {
       error.retryAfterMs = DEFAULT_PUBLISH_LIMIT_RETRY_MS
+    }
+    // Limite temporário da API (código 4/17/32: app, usuário ou página) —
+    // sem isso, o item volta pro próximo ciclo do cron sem nenhuma espera
+    // extra e martela de novo o mesmo limite que ainda não liberou, o que
+    // o deixa preso em loop ("tem um tempo que tá dando isso"). Mais grave
+    // no Login Unificado: várias contas sob o mesmo App compartilham o
+    // mesmo token de sistema, então todas somam pro mesmo limite da Meta —
+    // uma só sendo reprocessada sem espera já segura as outras também.
+    if ([4, 17, 32].includes(metaError?.code || -1)) {
+      error.retryAfterMs = RATE_LIMIT_RETRY_MS
     }
     throw error
   }
@@ -263,7 +346,11 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
       throw error
     }
   } catch (error) {
-    if (isPublishingLimitError(error) || isInstagramDisconnectError(error)) {
+    if (
+      isPublishingLimitError(error) ||
+      isInstagramDisconnectError(error) ||
+      (error as InstagramOperationError)?.isProactiveThrottle
+    ) {
       throw error
     }
 
