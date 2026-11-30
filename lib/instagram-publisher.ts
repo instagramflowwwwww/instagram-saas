@@ -91,19 +91,26 @@ const RATE_LIMIT_RETRY_MS = 20 * 60 * 1000
 // simplesmente não aparece na resposta, sem erro.
 const USAGE_THROTTLE_THRESHOLD = 90
 const USAGE_STALE_MS = 5 * 60 * 1000
-let sharedUsage: { percent: number; recordedAt: number } = { percent: 0, recordedAt: 0 }
+// Por App Meta (chave = appConfigId) — cada App tem sua própria cota na
+// Meta, então o uso de um nunca pode travar os outros. Um Map só global
+// (sem essa chave) travaria TODOS os Apps Meta do usuário assim que
+// qualquer um deles chegasse perto do limite, mesmo os que nunca usaram
+// quase nada da própria cota.
+const sharedUsageByApp = new Map<string, { percent: number; recordedAt: number }>()
 
-function currentSharedUsagePercent() {
-  if (Date.now() - sharedUsage.recordedAt > USAGE_STALE_MS) return 0
-  return sharedUsage.percent
+function currentSharedUsagePercent(appKey: string) {
+  const entry = sharedUsageByApp.get(appKey)
+  if (!entry || Date.now() - entry.recordedAt > USAGE_STALE_MS) return 0
+  return entry.percent
 }
 
-function recordUsageFromResponse(response: Response) {
+function recordUsageFromResponse(response: Response, appKey: string) {
   const record = (percent: number) => {
-    if (Number.isFinite(percent) && percent > sharedUsage.percent) {
-      sharedUsage = { percent, recordedAt: Date.now() }
-    } else {
-      sharedUsage = { ...sharedUsage, recordedAt: Date.now() }
+    const existing = sharedUsageByApp.get(appKey)
+    if (Number.isFinite(percent) && percent > (existing?.percent || 0)) {
+      sharedUsageByApp.set(appKey, { percent, recordedAt: Date.now() })
+    } else if (existing) {
+      sharedUsageByApp.set(appKey, { ...existing, recordedAt: Date.now() })
     }
   }
 
@@ -177,9 +184,10 @@ async function metaRequest(
   graphBase: string,
   path: string,
   accountId: string,
+  appKey: string,
   options: RequestInit & { searchParams?: Record<string, string> } = {}
 ) {
-  if (currentSharedUsagePercent() >= USAGE_THROTTLE_THRESHOLD) {
+  if (currentSharedUsagePercent(appKey) >= USAGE_THROTTLE_THRESHOLD) {
     const error = new Error(
       "Perto do limite de taxa da API da Meta — aguardando liberar antes de continuar."
     ) as InstagramOperationError
@@ -196,7 +204,7 @@ async function metaRequest(
 
   const { searchParams: _searchParams, ...requestOptions } = options
   const response = await fetchInstagramRequest(url, requestOptions)
-  recordUsageFromResponse(response)
+  recordUsageFromResponse(response, appKey)
   const { payload, raw } = await readJsonResponse(response)
 
   if (!response.ok || !payload) {
@@ -315,6 +323,7 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
       graphBaseForAccount(account),
       `${account.igUserId}/content_publishing_limit`,
       account.id,
+      account.appConfigId || account.id,
       {
         searchParams: {
           fields: "config,quota_usage",
@@ -460,6 +469,7 @@ async function createContainer(params: {
     graphBaseForAccount(params.account),
     `${params.account.igUserId}/media`,
     params.account.id,
+    params.account.appConfigId || params.account.id,
     {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -477,12 +487,18 @@ async function waitUntilReady(
   token: string
 ) {
   for (let attempt = 0; attempt < MAX_STATUS_CHECKS; attempt += 1) {
-    const payload = await metaRequest(graphBaseForAccount(account), containerId, account.id, {
-      searchParams: {
-        fields: "status_code,status",
-        access_token: token,
-      },
-    })
+    const payload = await metaRequest(
+      graphBaseForAccount(account),
+      containerId,
+      account.id,
+      account.appConfigId || account.id,
+      {
+        searchParams: {
+          fields: "status_code,status",
+          access_token: token,
+        },
+      }
+    )
     const statusCode = String(payload.status_code || "").toUpperCase()
 
     if (statusCode === "FINISHED") return
@@ -511,6 +527,7 @@ async function publishContainer(
     graphBaseForAccount(account),
     `${account.igUserId}/media_publish`,
     account.id,
+    account.appConfigId || account.id,
     {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
