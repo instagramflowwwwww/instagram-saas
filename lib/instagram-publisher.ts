@@ -87,77 +87,11 @@ const DEFAULT_PUBLISH_LIMIT_RETRY_MS = 24 * 60 * 60 * 1000
 // liberar sozinho dentro de uma hora.
 const RATE_LIMIT_RETRY_MS = 20 * 60 * 1000
 
-// Freio preventivo: a Meta manda, em toda resposta, um cabeçalho dizendo
-// quanto % do limite de taxa já foi usado — dá pra parar ANTES do bloqueio
-// de verdade, em vez de só reagir depois (código 4/17/32 acima). São dois
-// cabeçalhos possíveis conforme o tipo de token: "X-App-Usage" (chamada
-// plana, usada por token de usuário comum — Login de testador) e
-// "X-Business-Use-Case-Usage" (por objeto de negócio, usada por token de
-// usuário de sistema — Login Unificado). Sem confirmação 100% de qual
-// aparece em qual host na prática, lê os dois — o que a Meta não mandar
-// simplesmente não aparece na resposta, sem erro.
-const USAGE_THROTTLE_THRESHOLD = 90
-const USAGE_STALE_MS = 5 * 60 * 1000
-// Por App Meta (chave = appConfigId) — cada App tem sua própria cota na
-// Meta, então o uso de um nunca pode travar os outros. Um Map só global
-// (sem essa chave) travaria TODOS os Apps Meta do usuário assim que
-// qualquer um deles chegasse perto do limite, mesmo os que nunca usaram
-// quase nada da própria cota.
-const sharedUsageByApp = new Map<string, { percent: number; recordedAt: number }>()
-
-function currentSharedUsagePercent(appKey: string) {
-  const entry = sharedUsageByApp.get(appKey)
-  if (!entry || Date.now() - entry.recordedAt > USAGE_STALE_MS) return 0
-  return entry.percent
-}
-
-function recordUsageFromResponse(response: Response, appKey: string) {
-  const record = (percent: number) => {
-    const existing = sharedUsageByApp.get(appKey)
-    if (Number.isFinite(percent) && percent > (existing?.percent || 0)) {
-      sharedUsageByApp.set(appKey, { percent, recordedAt: Date.now() })
-    } else if (existing) {
-      sharedUsageByApp.set(appKey, { ...existing, recordedAt: Date.now() })
-    }
-  }
-
-  try {
-    const appUsage = response.headers.get("x-app-usage")
-    if (appUsage) {
-      const parsed = JSON.parse(appUsage) as Record<string, number>
-      record(Math.max(parsed.call_count || 0, parsed.total_cputime || 0, parsed.total_time || 0))
-    }
-  } catch {
-    // cabeçalho ausente ou em formato inesperado — ignora, não é crítico
-  }
-
-  try {
-    const bucUsage = response.headers.get("x-business-use-case-usage")
-    if (bucUsage) {
-      const parsed = JSON.parse(bucUsage) as Record<
-        string,
-        Array<{ type?: string; call_count?: number; total_cputime?: number; total_time?: number }>
-      >
-      for (const entries of Object.values(parsed)) {
-        for (const entry of entries) {
-          if (entry.type && entry.type !== "instagram") continue
-          record(
-            Math.max(entry.call_count || 0, entry.total_cputime || 0, entry.total_time || 0)
-          )
-        }
-      }
-    }
-  } catch {
-    // idem
-  }
-}
-
 type InstagramOperationError = Error & {
   metaCode?: number
   metaSubcode?: number
   httpStatus?: number
   retryAfterMs?: number
-  isProactiveThrottle?: boolean
   // Texto exatamente como a Meta mandou, antes de passar por
   // metaErrorMessage() — essa função reescreve a mensagem pra português em
   // vários códigos conhecidos (e o resto do arquivo casa texto em português
@@ -198,25 +132,8 @@ async function metaRequest(
   graphBase: string,
   path: string,
   accountId: string,
-  appKey: string,
-  isUnified: boolean,
   options: RequestInit & { searchParams?: Record<string, string> } = {}
 ) {
-  // Freio preventivo só vale pro Login Unificado. Ele existe por causa do
-  // token compartilhado entre várias contas daquele App — no Login de
-  // testador, cada conta tem o próprio token, mas o cabeçalho de uso
-  // (X-App-Usage) é por App inteiro, não por token: várias contas de
-  // testador sob o mesmo App somam juntas nesse número, e aplicar esse
-  // freio ali travava contas que nunca tiveram esse problema antes de hoje.
-  if (isUnified && currentSharedUsagePercent(appKey) >= USAGE_THROTTLE_THRESHOLD) {
-    const error = new Error(
-      "Perto do limite de taxa da API da Meta — aguardando liberar antes de continuar."
-    ) as InstagramOperationError
-    error.retryAfterMs = RATE_LIMIT_RETRY_MS
-    error.isProactiveThrottle = true
-    throw error
-  }
-
   const url = new URL(`${graphBase}/${path.replace(/^\//, "")}`)
 
   Object.entries(options.searchParams || {}).forEach(([key, value]) => {
@@ -225,7 +142,6 @@ async function metaRequest(
 
   const { searchParams: _searchParams, ...requestOptions } = options
   const response = await fetchInstagramRequest(url, requestOptions)
-  recordUsageFromResponse(response, appKey)
   const { payload, raw } = await readJsonResponse(response)
 
   if (!response.ok || !payload) {
@@ -345,8 +261,6 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
       graphBaseForAccount(account),
       `${account.igUserId}/content_publishing_limit`,
       account.id,
-      account.appConfigId || account.id,
-      isUnifiedAccount(account),
       {
         searchParams: {
           fields: "config,quota_usage",
@@ -378,11 +292,7 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
       throw error
     }
   } catch (error) {
-    if (
-      isPublishingLimitError(error) ||
-      isInstagramDisconnectError(error) ||
-      (error as InstagramOperationError)?.isProactiveThrottle
-    ) {
+    if (isPublishingLimitError(error) || isInstagramDisconnectError(error)) {
       throw error
     }
 
@@ -492,8 +402,6 @@ async function createContainer(params: {
     graphBaseForAccount(params.account),
     `${params.account.igUserId}/media`,
     params.account.id,
-    params.account.appConfigId || params.account.id,
-    isUnifiedAccount(params.account),
     {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -515,8 +423,6 @@ async function waitUntilReady(
       graphBaseForAccount(account),
       containerId,
       account.id,
-      account.appConfigId || account.id,
-      isUnifiedAccount(account),
       {
         searchParams: {
           fields: "status_code,status",
@@ -552,8 +458,6 @@ async function publishContainer(
     graphBaseForAccount(account),
     `${account.igUserId}/media_publish`,
     account.id,
-    account.appConfigId || account.id,
-    isUnifiedAccount(account),
     {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
