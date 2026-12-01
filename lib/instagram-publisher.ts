@@ -49,8 +49,12 @@ const UNIFIED_GRAPH_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`
 // sistema), não a Instagram Platform API do Login de testador — mesma
 // separação de host já confirmada pro node de perfil (ver
 // fetchUnifiedInstagramProfile em lib/instagram-meta.ts).
-function graphBaseForAccount(account: OfficialAccount) {
+function isUnifiedAccount(account: OfficialAccount) {
   return account.appConfig?.loginType === "unified"
+}
+
+function graphBaseForAccount(account: OfficialAccount) {
+  return isUnifiedAccount(account)
     ? UNIFIED_GRAPH_BASE
     : TESTER_GRAPH_BASE
 }
@@ -195,9 +199,16 @@ async function metaRequest(
   path: string,
   accountId: string,
   appKey: string,
+  isUnified: boolean,
   options: RequestInit & { searchParams?: Record<string, string> } = {}
 ) {
-  if (currentSharedUsagePercent(appKey) >= USAGE_THROTTLE_THRESHOLD) {
+  // Freio preventivo só vale pro Login Unificado. Ele existe por causa do
+  // token compartilhado entre várias contas daquele App — no Login de
+  // testador, cada conta tem o próprio token, mas o cabeçalho de uso
+  // (X-App-Usage) é por App inteiro, não por token: várias contas de
+  // testador sob o mesmo App somam juntas nesse número, e aplicar esse
+  // freio ali travava contas que nunca tiveram esse problema antes de hoje.
+  if (isUnified && currentSharedUsagePercent(appKey) >= USAGE_THROTTLE_THRESHOLD) {
     const error = new Error(
       "Perto do limite de taxa da API da Meta — aguardando liberar antes de continuar."
     ) as InstagramOperationError
@@ -335,6 +346,7 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
       `${account.igUserId}/content_publishing_limit`,
       account.id,
       account.appConfigId || account.id,
+      isUnifiedAccount(account),
       {
         searchParams: {
           fields: "config,quota_usage",
@@ -481,6 +493,7 @@ async function createContainer(params: {
     `${params.account.igUserId}/media`,
     params.account.id,
     params.account.appConfigId || params.account.id,
+    isUnifiedAccount(params.account),
     {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -503,6 +516,7 @@ async function waitUntilReady(
       containerId,
       account.id,
       account.appConfigId || account.id,
+      isUnifiedAccount(account),
       {
         searchParams: {
           fields: "status_code,status",
@@ -539,6 +553,7 @@ async function publishContainer(
     `${account.igUserId}/media_publish`,
     account.id,
     account.appConfigId || account.id,
+    isUnifiedAccount(account),
     {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
