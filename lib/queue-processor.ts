@@ -338,6 +338,18 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
           status: "error",
         },
       })
+      // Mostra o erro de verdade que cada conta recebeu da Meta, em vez de
+      // uma frase genérica — mais fácil de diagnosticar qual é o problema
+      // (limite de taxa, mídia processando, cota diária etc.) sem precisar
+      // adivinhar. Corta nas 5 primeiras pra não virar uma parede de texto
+      // quando muitas contas falham juntas.
+      const SHOWN_ERRORS = 5
+      const errorDetails = autoRetryable
+        .slice(0, SHOWN_ERRORS)
+        .map((entry) => `@${entry.username}: ${entry.error || "Erro"}`)
+        .join(" | ")
+      const extraCount = autoRetryable.length - SHOWN_ERRORS
+      const lastError = `${errorDetails}${extraCount > 0 ? ` (+ ${extraCount} conta(s))` : ""} — nova tentativa agendada automaticamente.`
       await prisma.$transaction([
         prisma.postingBatchItem.update({
           where: { id: item.id },
@@ -345,7 +357,7 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
             status: "pending",
             scheduledAt: new Date(Date.now() + retryAfterMs),
             processingStartedAt: null,
-            lastError: "Algumas contas não publicaram agora (limite da Meta ou mídia ainda processando). Nova tentativa agendada automaticamente.",
+            lastError,
           },
         }),
         prisma.post.update({
