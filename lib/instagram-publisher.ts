@@ -62,15 +62,15 @@ const TOKEN_REFRESH_WINDOW = 7 * 24 * 60 * 60 * 1000
 // Testador fica exatamente como sempre foi: 30 × 3s = 90s de espera.
 const TESTER_WAIT_INTERVAL = 3_000
 const TESTER_MAX_STATUS_CHECKS = 30
-// Unificado só: 10 × 10s = 100s de espera (mesma folga de antes), checando
-// bem menos vezes. Checar de 3 em 3s gastava chamada à toa — pra vídeo
-// demorado, chegava a 30 chamadas só de status, por conta, o que soma
-// rápido demais quando várias contas do mesmo App publicam juntas. A cada
-// 10s já é frequente o bastante pra não atrasar quando o vídeo processa
-// rápido (o primeiro check já pega), só evita bater à toa enquanto ainda
-// está processando.
+// Unificado só: 6 × 10s = 60s de espera (menos folga que o testador, de
+// propósito — cálculo feito em cima do uso real reportado pela Meta: 12
+// contas gastando 26% do limite dava, pra 50 contas caberem com folga,
+// cortar uns 22% da chamada por conta. Menos checagens de status é a parte
+// que mais pesa nisso). Se o vídeo não terminar de processar em 60s, a
+// publicação falha com erro "demorou demais" e tenta de novo mais tarde —
+// prefere isso a gastar chamada demais tentando esperar mais.
 const UNIFIED_WAIT_INTERVAL = 10_000
-const UNIFIED_MAX_STATUS_CHECKS = 10
+const UNIFIED_MAX_STATUS_CHECKS = 6
 const MAX_ACCOUNT_ATTEMPTS = 2
 // Tempo de espera antes da fila tentar de novo uma conta que falhou só por
 // demora no processamento da mídia (não é erro de verdade, é timeout nosso).
@@ -259,18 +259,13 @@ async function replacePostLogSafely(params: {
   }
 }
 
-// Só pro Unificado: evita repetir essa checagem a cada post pra mesma conta
-// quando várias publicações saem perto uma da outra (cota não muda rápido
-// o bastante pra precisar reler a cada vez). Testador segue checando toda
-// vez, sem cache, como sempre foi.
-const QUOTA_CACHE_TTL_MS = 5 * 60 * 1000
-const quotaCheckedAt = new Map<string, number>()
-
 async function ensurePublishingQuota(account: OfficialAccount, token: string) {
-  if (isUnifiedAccount(account)) {
-    const checkedAt = quotaCheckedAt.get(account.id)
-    if (checkedAt && Date.now() - checkedAt < QUOTA_CACHE_TTL_MS) return
-  }
+  // Só pro Unificado: pula de vez essa checagem preventiva — é 1 chamada a
+  // menos por post, e se a cota realmente estourar, o próprio /media ou
+  // /media_publish devolve o erro na hora (já tratado como "limite de
+  // publicação atingido" mais abaixo nesse mesmo arquivo). Testador segue
+  // checando antes, como sempre foi.
+  if (isUnifiedAccount(account)) return
 
   try {
     const payload = await metaRequest(
@@ -307,8 +302,6 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
           : DEFAULT_PUBLISH_LIMIT_RETRY_MS
       throw error
     }
-
-    if (isUnifiedAccount(account)) quotaCheckedAt.set(account.id, Date.now())
   } catch (error) {
     if (isPublishingLimitError(error) || isInstagramDisconnectError(error)) {
       throw error
