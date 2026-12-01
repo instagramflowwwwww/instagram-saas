@@ -59,14 +59,18 @@ function graphBaseForAccount(account: OfficialAccount) {
     : TESTER_GRAPH_BASE
 }
 const TOKEN_REFRESH_WINDOW = 7 * 24 * 60 * 60 * 1000
-const WAIT_INTERVAL = 3_000
-// 30 × 3s = 90s de espera pela Meta processar a mídia (era 20 × 3s = 60s).
-// Em volume alto (muitas contas publicando vídeo ao mesmo tempo), a fila de
-// processamento da própria Meta fica mais lenta e passa dos 60s com
-// frequência — isso gerava erro mesmo a mídia estando só atrasada, não
-// quebrada. Ainda cabe com folga numa onda de ACCOUNT_CONCURRENCY contas
-// dentro do maxDuration de 280s do cron.
-const MAX_STATUS_CHECKS = 30
+// Testador fica exatamente como sempre foi: 30 × 3s = 90s de espera.
+const TESTER_WAIT_INTERVAL = 3_000
+const TESTER_MAX_STATUS_CHECKS = 30
+// Unificado só: 10 × 10s = 100s de espera (mesma folga de antes), checando
+// bem menos vezes. Checar de 3 em 3s gastava chamada à toa — pra vídeo
+// demorado, chegava a 30 chamadas só de status, por conta, o que soma
+// rápido demais quando várias contas do mesmo App publicam juntas. A cada
+// 10s já é frequente o bastante pra não atrasar quando o vídeo processa
+// rápido (o primeiro check já pega), só evita bater à toa enquanto ainda
+// está processando.
+const UNIFIED_WAIT_INTERVAL = 10_000
+const UNIFIED_MAX_STATUS_CHECKS = 10
 const MAX_ACCOUNT_ATTEMPTS = 2
 // Tempo de espera antes da fila tentar de novo uma conta que falhou só por
 // demora no processamento da mídia (não é erro de verdade, é timeout nosso).
@@ -255,7 +259,19 @@ async function replacePostLogSafely(params: {
   }
 }
 
+// Só pro Unificado: evita repetir essa checagem a cada post pra mesma conta
+// quando várias publicações saem perto uma da outra (cota não muda rápido
+// o bastante pra precisar reler a cada vez). Testador segue checando toda
+// vez, sem cache, como sempre foi.
+const QUOTA_CACHE_TTL_MS = 5 * 60 * 1000
+const quotaCheckedAt = new Map<string, number>()
+
 async function ensurePublishingQuota(account: OfficialAccount, token: string) {
+  if (isUnifiedAccount(account)) {
+    const checkedAt = quotaCheckedAt.get(account.id)
+    if (checkedAt && Date.now() - checkedAt < QUOTA_CACHE_TTL_MS) return
+  }
+
   try {
     const payload = await metaRequest(
       graphBaseForAccount(account),
@@ -291,6 +307,8 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
           : DEFAULT_PUBLISH_LIMIT_RETRY_MS
       throw error
     }
+
+    if (isUnifiedAccount(account)) quotaCheckedAt.set(account.id, Date.now())
   } catch (error) {
     if (isPublishingLimitError(error) || isInstagramDisconnectError(error)) {
       throw error
@@ -418,7 +436,11 @@ async function waitUntilReady(
   containerId: string,
   token: string
 ) {
-  for (let attempt = 0; attempt < MAX_STATUS_CHECKS; attempt += 1) {
+  const unified = isUnifiedAccount(account)
+  const waitInterval = unified ? UNIFIED_WAIT_INTERVAL : TESTER_WAIT_INTERVAL
+  const maxChecks = unified ? UNIFIED_MAX_STATUS_CHECKS : TESTER_MAX_STATUS_CHECKS
+
+  for (let attempt = 0; attempt < maxChecks; attempt += 1) {
     const payload = await metaRequest(
       graphBaseForAccount(account),
       containerId,
@@ -439,7 +461,7 @@ async function waitUntilReady(
       )
     }
 
-    await sleep(WAIT_INTERVAL)
+    await sleep(waitInterval)
   }
 
   const timeoutError = new Error(
