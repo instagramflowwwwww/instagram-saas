@@ -259,18 +259,13 @@ async function replacePostLogSafely(params: {
   }
 }
 
-// Só pro Unificado: evita repetir essa checagem a cada post pra mesma conta
-// quando várias publicações saem perto uma da outra (cota não muda rápido
-// o bastante pra precisar reler a cada vez). Testador segue checando toda
-// vez, sem cache, como sempre foi.
-const QUOTA_CACHE_TTL_MS = 5 * 60 * 1000
-const quotaCheckedAt = new Map<string, number>()
-
 async function ensurePublishingQuota(account: OfficialAccount, token: string) {
-  if (isUnifiedAccount(account)) {
-    const checkedAt = quotaCheckedAt.get(account.id)
-    if (checkedAt && Date.now() - checkedAt < QUOTA_CACHE_TTL_MS) return
-  }
+  // Só pro Unificado: pula de vez essa checagem preventiva — é só 1
+  // chamada a menos por post, e se a cota realmente estourar, o próprio
+  // /media ou /media_publish devolve o erro na hora (já tratado como
+  // "limite de publicação atingido" mais abaixo nesse mesmo arquivo).
+  // Testador segue checando antes, sem cache, como sempre foi.
+  if (isUnifiedAccount(account)) return
 
   try {
     const payload = await metaRequest(
@@ -307,8 +302,6 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
           : DEFAULT_PUBLISH_LIMIT_RETRY_MS
       throw error
     }
-
-    if (isUnifiedAccount(account)) quotaCheckedAt.set(account.id, Date.now())
   } catch (error) {
     if (isPublishingLimitError(error) || isInstagramDisconnectError(error)) {
       throw error
