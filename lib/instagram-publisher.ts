@@ -22,6 +22,9 @@ export type PublishResult = {
   username: string
   status: "success" | "error"
   error?: string
+  // Texto exatamente como a Meta mandou (sem a reescrita em português) —
+  // só pra quem quiser ver com certeza o que a Meta disse de verdade.
+  metaRawMessage?: string
   alreadyPublished?: boolean
   retryable?: boolean
   retryAfterMs?: number
@@ -151,6 +154,13 @@ type InstagramOperationError = Error & {
   httpStatus?: number
   retryAfterMs?: number
   isProactiveThrottle?: boolean
+  // Texto exatamente como a Meta mandou, antes de passar por
+  // metaErrorMessage() — essa função reescreve a mensagem pra português em
+  // vários códigos conhecidos (e o resto do arquivo casa texto em português
+  // contra isso pra decidir se é erro permanente/desconexão, então aquela
+  // reescrita não pode ser removida). Esse campo guarda o original só pra
+  // exibição, sem interferir em nenhuma decisão do código.
+  metaRawMessage?: string
 }
 
 function sleep(ms: number) {
@@ -218,6 +228,7 @@ async function metaRequest(
     error.metaCode = metaError?.code
     error.metaSubcode = metaError?.error_subcode
     error.httpStatus = response.status
+    error.metaRawMessage = metaError?.message
     if (metaError?.code === 9 && metaError.error_subcode === 2207042) {
       error.retryAfterMs = DEFAULT_PUBLISH_LIMIT_RETRY_MS
     }
@@ -778,6 +789,7 @@ export async function publishExistingPost(params: {
           username: account.username,
           status: "error",
           error: message,
+          metaRawMessage: operationError.metaRawMessage,
           retryable:
             !isInstagramDisconnectError(error) &&
             !isInstagramPermanentPublishError(error),

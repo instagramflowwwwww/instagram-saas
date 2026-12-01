@@ -346,7 +346,14 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
       const SHOWN_ERRORS = 5
       const errorDetails = autoRetryable
         .slice(0, SHOWN_ERRORS)
-        .map((entry) => `@${entry.username}: ${entry.error || "Erro"}`)
+        .map((entry) => {
+          const raw = entry.metaRawMessage
+          const translated = entry.error || "Erro"
+          // Só repete o texto da Meta quando é diferente da nossa versão —
+          // vários códigos já devolvem a mensagem original sem reescrita.
+          const suffix = raw && raw !== translated ? ` (Meta: "${raw}")` : ""
+          return `@${entry.username}: ${translated}${suffix}`
+        })
         .join(" | ")
       const extraCount = autoRetryable.length - SHOWN_ERRORS
       const lastError = `${errorDetails}${extraCount > 0 ? ` (+ ${extraCount} conta(s))` : ""} — nova tentativa agendada automaticamente.`

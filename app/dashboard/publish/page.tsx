@@ -36,6 +36,7 @@ type PublishResult = {
   username: string
   status: "success" | "error"
   error?: string
+  metaRawMessage?: string
 }
 
 type LibraryMedia = {
@@ -798,15 +799,18 @@ export default function PublishPage() {
             <div className="bg-[#0d0d10] border border-white/5 rounded-xl p-5 space-y-3">
               <h3 className="font-semibold text-white text-sm">Resultado</h3>
               {results.map((result) => (
-                <div key={result.accountId} className="flex items-center gap-3">
+                <div key={result.accountId} className="flex items-start gap-3">
                   {result.status === "success" ? (
-                    <CheckCircle size={15} className="text-green-400" />
+                    <CheckCircle size={15} className="text-green-400 mt-0.5" />
                   ) : (
-                    <XCircle size={15} className="text-red-400" />
+                    <XCircle size={15} className="text-red-400 mt-0.5" />
                   )}
                   <span className="text-sm text-gray-300">@{result.username}</span>
-                  <span className={`text-xs ml-auto ${result.status === "success" ? "text-green-400" : "text-red-400"}`}>
+                  <span className={`text-xs ml-auto text-right ${result.status === "success" ? "text-green-400" : "text-red-400"}`}>
                     {result.status === "success" ? "Publicado" : result.error || "Erro"}
+                    {result.status === "error" && result.metaRawMessage && result.metaRawMessage !== result.error && (
+                      <span className="block text-[10px] text-gray-500 mt-0.5">Meta: "{result.metaRawMessage}"</span>
+                    )}
                   </span>
                 </div>
               ))}
