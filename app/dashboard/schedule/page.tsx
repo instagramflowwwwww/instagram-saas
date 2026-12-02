@@ -65,7 +65,15 @@ type CoverUpload = {
   preview: string
 }
 
-const INTERVAL_OPTIONS = [5, 10, 15, 30, 60, 120, 360, 720, 1440]
+const INTERVAL_OPTIONS = [5, 10, 15, 30, 60, 75, 120, 360, 720, 1440]
+
+function formatIntervalLabel(minutes: number) {
+  if (minutes < 60) return `${minutes} minutos`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  if (rest === 0) return hours === 1 ? "1 hora" : `${hours} horas`
+  return `${hours}h${rest}min`
+}
 const IMAGE_LIMIT = 8 * 1024 * 1024
 
 function toLocalInputValue(date: Date) {
@@ -789,7 +797,7 @@ export default function SchedulePage() {
             <select value={intervalMinutes} onChange={(e) => setIntervalMinutes(Number(e.target.value))} className="mb-5 w-full rounded-lg border border-white/10 bg-[#0a0a0c] px-3 py-2.5 text-sm text-white focus:border-purple-500 focus:outline-none">
               {INTERVAL_OPTIONS.map((minutes) => (
                 <option key={minutes} value={minutes}>
-                  {minutes < 60 ? `${minutes} minutos` : minutes === 60 ? "1 hora" : minutes < 1440 ? `${minutes / 60} horas` : "24 horas"}
+                  {formatIntervalLabel(minutes)}
                 </option>
               ))}
             </select>
