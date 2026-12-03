@@ -132,6 +132,40 @@ async function mapWithConcurrency<T, R>(
   return results
 }
 
+// Toda resposta da Graph API vem com o uso real dos dois sistemas de limite
+// da Meta: X-App-Usage (por App inteiro) e X-Business-Use-Case-Usage (por
+// par App+conta). Logar isso é a única forma de saber, com dado real, qual
+// dos dois é o que realmente aperta — em vez de adivinhar por print de erro.
+function logMetaUsageHeaders(path: string, accountId: string, response: Response) {
+  const appUsageRaw = response.headers.get("x-app-usage")
+  const bucUsageRaw = response.headers.get("x-business-use-case-usage")
+  if (!appUsageRaw && !bucUsageRaw) return
+
+  try {
+    const appUsage = appUsageRaw ? JSON.parse(appUsageRaw) : null
+    const bucUsage = bucUsageRaw ? JSON.parse(bucUsageRaw) : null
+    const appPercent = appUsage?.call_count ?? null
+    const bucPercent = bucUsage
+      ? Math.max(
+          0,
+          ...Object.values(bucUsage).flatMap((entries) =>
+            Array.isArray(entries)
+              ? entries.map((entry: any) => entry?.call_count ?? 0)
+              : []
+          )
+        )
+      : null
+    console.log("[meta-usage]", {
+      path,
+      accountId,
+      appUsagePercent: appPercent,
+      bucUsagePercent: bucPercent,
+    })
+  } catch {
+    // Header veio em formato inesperado — ignora, não é crítico pra publicação.
+  }
+}
+
 async function metaRequest(
   graphBase: string,
   path: string,
@@ -146,6 +180,7 @@ async function metaRequest(
 
   const { searchParams: _searchParams, ...requestOptions } = options
   const response = await fetchInstagramRequest(url, requestOptions)
+  logMetaUsageHeaders(path, accountId, response)
   const { payload, raw } = await readJsonResponse(response)
 
   if (!response.ok || !payload) {
