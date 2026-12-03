@@ -66,11 +66,11 @@ const TESTER_MAX_STATUS_CHECKS = 30
 // propósito — cálculo feito em cima do uso real reportado pela Meta: 12
 // contas gastando 26% do limite dava, pra 50 contas caberem com folga,
 // cortar uns 22% da chamada por conta. Menos checagens de status é a parte
-// que mais pesa nisso). Se o vídeo não terminar de processar em 60s, a
+// que mais pesa nisso). Se o vídeo não terminar de processar em 90s, a
 // publicação falha com erro "demorou demais" e tenta de novo mais tarde —
 // prefere isso a gastar chamada demais tentando esperar mais.
 const UNIFIED_WAIT_INTERVAL = 10_000
-const UNIFIED_MAX_STATUS_CHECKS = 6
+const UNIFIED_MAX_STATUS_CHECKS = 9
 const MAX_ACCOUNT_ATTEMPTS = 2
 // Tempo de espera antes da fila tentar de novo uma conta que falhou só por
 // demora no processamento da mídia (não é erro de verdade, é timeout nosso).
