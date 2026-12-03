@@ -11,7 +11,7 @@ import { Wordmark } from "@/components/Wordmark"
 import {
   LayoutDashboard, Instagram, Upload, Calendar,
   History, Settings, LogOut, FolderOpen,
-  ListChecks, Star, TrendingUp, Shield, Boxes, Users, Menu, X, Activity, Banknote, Bell, Gem
+  ListChecks, Star, TrendingUp, Shield, Boxes, Users, Menu, X, Activity, Bell, Gem
 } from "lucide-react"
 
 const navGroups = [
@@ -43,7 +43,6 @@ const navGroups = [
       { href: "/dashboard/accounts", icon: Instagram, label: "Contas" },
       { href: "/dashboard/health", icon: Activity, label: "Saúde das contas" },
       { href: "/dashboard/groups", icon: Users, label: "Pastas" },
-      { href: "/dashboard/payments", icon: Banknote, label: "Pagamentos" },
       { href: "/dashboard/meta-app", icon: Boxes, label: "App Meta" },
       { href: "/dashboard/queue", icon: ListChecks, label: "Status da Fila" },
     ],
