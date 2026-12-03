@@ -62,15 +62,14 @@ const TOKEN_REFRESH_WINDOW = 7 * 24 * 60 * 60 * 1000
 // Testador fica exatamente como sempre foi: 30 × 3s = 90s de espera.
 const TESTER_WAIT_INTERVAL = 3_000
 const TESTER_MAX_STATUS_CHECKS = 30
-// Unificado só: 6 × 10s = 60s de espera (menos folga que o testador, de
-// propósito — cálculo feito em cima do uso real reportado pela Meta: 12
-// contas gastando 26% do limite dava, pra 50 contas caberem com folga,
-// cortar uns 22% da chamada por conta. Menos checagens de status é a parte
-// que mais pesa nisso). Se o vídeo não terminar de processar em 90s, a
-// publicação falha com erro "demorou demais" e tenta de novo mais tarde —
-// prefere isso a gastar chamada demais tentando esperar mais.
-const UNIFIED_WAIT_INTERVAL = 10_000
-const UNIFIED_MAX_STATUS_CHECKS = 9
+// Unificado só: 4 × 30s = 90s de espera, mesma janela de antes mas com menos
+// checagens. Confirmado com os headers reais da Meta (X-App-Usage) que quem
+// estourava o limite por App era exatamente essa checagem repetida de status
+// (GET no container), não a criação do post — por isso espaçar mais entre
+// tentativas, em vez de checar com mais frequência, é o que realmente reduz
+// o uso desse limite sem cortar a tolerância de 90s pro vídeo processar.
+const UNIFIED_WAIT_INTERVAL = 30_000
+const UNIFIED_MAX_STATUS_CHECKS = 4
 const MAX_ACCOUNT_ATTEMPTS = 2
 // Tempo de espera antes da fila tentar de novo uma conta que falhou só por
 // demora no processamento da mídia (não é erro de verdade, é timeout nosso).
