@@ -45,7 +45,11 @@ export async function POST() {
   const userId = session.user.id
 
   const failedPosts = await prisma.post.findMany({
-    where: { userId, status: { in: ["failed", "partial"] } },
+    where: {
+      userId,
+      status: { in: ["failed", "partial"] },
+      logs: { some: { status: "error", mediaId: null, instagramAccountId: { not: null } } },
+    },
     select: { id: true },
     orderBy: { createdAt: "asc" },
     take: MAX_POSTS_PER_RUN,
@@ -61,7 +65,7 @@ export async function POST() {
   const outcomes = await mapWithConcurrency(failedPosts, POST_CONCURRENCY, async (post) => {
     try {
       const failedLogs = await prisma.postLog.findMany({
-        where: { postId: post.id, status: "error" },
+        where: { postId: post.id, status: "error", mediaId: null },
         select: { instagramAccountId: true },
       })
       const accountIds = Array.from(
@@ -72,7 +76,7 @@ export async function POST() {
         )
       )
       if (accountIds.length === 0) {
-        return { postId: post.id, ok: true, successCount: 0, failedCount: 0 }
+        return { postId: post.id, ok: false, successCount: 0, failedCount: 0 }
       }
 
       const { results } = await publishExistingPost({

@@ -48,7 +48,7 @@ type BatchItem = {
     status: string
     publishedAt: string | null
     publicationType: string
-    logs: { instagramAccountId: string; status: string }[]
+    logs: { instagramAccountId: string; status: string; mediaId: string | null }[]
   } | null
 }
 
@@ -487,7 +487,10 @@ export default function QueuePage() {
             const progress = batch.totalItems > 0 ? Math.round((batch.processedItems / batch.totalItems) * 100) : 0
             const nextItem = batch.items.find((item) => item.status === "pending")
             const canCancel = ["scheduled", "processing"].includes(batch.status)
-            const canRetry = batch.items.some((item) => item.status === "failed")
+            const canRetry = batch.items.some(
+              (item) => ["failed", "partial"].includes(item.status) &&
+                item.post?.logs.some((log) => log.status === "error" && !log.mediaId)
+            )
 
             return (
               <section key={batch.id} className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0d0d10]">

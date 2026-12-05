@@ -37,6 +37,7 @@ export async function POST(
     where: {
       postId: post.id,
       status: "error",
+      mediaId: null,
       ...(onlyAccountId ? { instagramAccountId: onlyAccountId } : {}),
     },
     select: { instagramAccountId: true },
@@ -51,7 +52,7 @@ export async function POST(
 
   if (accountIds.length === 0) {
     return NextResponse.json(
-      { error: "Não há contas com falha nesta publicação." },
+      { error: "Não há falhas que possam ser repetidas. Uma mídia já publicada sem legenda deve ser editada no Instagram para evitar duplicata." },
       { status: 409 }
     )
   }

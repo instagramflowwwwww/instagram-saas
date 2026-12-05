@@ -98,7 +98,7 @@ export async function GET() {
               // antigo) publica em várias contas ao mesmo tempo, e é só
               // aqui que dá pra saber qual delas já teve sucesso ou falhou.
               logs: {
-                select: { instagramAccountId: true, status: true },
+                  select: { instagramAccountId: true, status: true, mediaId: true },
               },
             },
           },

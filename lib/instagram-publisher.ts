@@ -518,7 +518,12 @@ async function publishContainer(
   )
 
   if (!payload.id) throw new Error("A Meta não retornou o ID da publicação.")
-  return String(payload.id)
+  return {
+    mediaId: String(payload.id),
+    // A Meta pode publicar o Reel e descartar a legenda. O ID, sozinho,
+    // não significa que todos os dados enviados foram anexados.
+    configIssue: typeof payload.config_issue === "string" ? payload.config_issue : null,
+  }
 }
 
 function isRetryablePrePublishError(error: unknown) {
@@ -571,7 +576,7 @@ async function publishToAccount(params: {
 
       await waitUntilReady(params.account, containerId, token)
       stage = "publish"
-      const mediaId = await publishContainer(params.account, containerId, token)
+      const { mediaId, configIssue } = await publishContainer(params.account, containerId, token)
 
       await prisma.instagramAccount.updateMany({
         where: { id: params.account.id },
@@ -582,6 +587,28 @@ async function publishToAccount(params: {
         },
       })
 
+      if (params.caption && configIssue === "CAPTION_NOT_ATTACHED") {
+        const errorMessage =
+          "A Meta publicou a mídia sem legenda/hashtags (CAPTION_NOT_ATTACHED). " +
+          "O vídeo já está no Instagram; edite a legenda pelo aplicativo. " +
+          "Não repita esta publicação, pois criaria uma duplicata."
+        await replacePostLogSafely({
+          postId: params.post.id,
+          accountId: params.account.id,
+          status: "error",
+          mediaId,
+          errorMessage,
+        })
+        return { status: "caption_missing" as const, errorMessage }
+      }
+
+      if (configIssue) {
+        console.warn("Instagram media published with a partial configuration issue", {
+          accountId: params.account.id,
+          mediaId,
+          configIssue,
+        })
+      }
       await replacePostLogSafely({
         postId: params.post.id,
         accountId: params.account.id,
@@ -589,7 +616,7 @@ async function publishToAccount(params: {
         mediaId,
       })
 
-      return
+      return { status: "success" as const }
     } catch (error) {
       lastError = error
 
@@ -646,7 +673,7 @@ export async function publishExistingPost(params: {
     throw new Error("Nenhuma conta conectada foi selecionada.")
   }
 
-  const [accounts, successfulLogs] = await Promise.all([
+  const [accounts, publishedLogs] = await Promise.all([
     prisma.instagramAccount.findMany({
       where: {
         id: { in: requestedAccountIds },
@@ -668,18 +695,27 @@ export async function publishExistingPost(params: {
       where: {
         postId: post.id,
         instagramAccountId: { in: requestedAccountIds },
-        status: "success",
+        OR: [{ status: "success" }, { mediaId: { not: null } }],
       },
-      select: { instagramAccountId: true },
+      orderBy: { createdAt: "desc" },
+      select: {
+        instagramAccountId: true,
+        status: true,
+        mediaId: true,
+        errorMessage: true,
+      },
     }),
   ])
 
   const accountMap = new Map<string, OfficialAccount>(
     accounts.map((account) => [account.id, account] as const)
   )
-  const alreadyPublishedIds = new Set(
-    successfulLogs.map((log) => log.instagramAccountId)
-  )
+  const alreadyPublished = new Map<string, (typeof publishedLogs)[number]>()
+  for (const log of publishedLogs) {
+    if (log.instagramAccountId && !alreadyPublished.has(log.instagramAccountId)) {
+      alreadyPublished.set(log.instagramAccountId, log)
+    }
+  }
 
   await prisma.post.update({
     where: { id: post.id },
@@ -696,7 +732,19 @@ export async function publishExistingPost(params: {
     async (accountId): Promise<PublishResult> => {
       const account = accountMap.get(accountId)
 
-      if (alreadyPublishedIds.has(accountId)) {
+      const previousPublication = alreadyPublished.get(accountId)
+      if (previousPublication) {
+        if (previousPublication.status !== "success") {
+          return {
+            accountId,
+            username: account?.username || "conta-publicada",
+            status: "error",
+            error: previousPublication.errorMessage ||
+              "Esta mídia já foi publicada parcialmente; não repita para evitar duplicata.",
+            alreadyPublished: true,
+            retryable: false,
+          }
+        }
         return {
           accountId,
           username: account?.username || "conta-publicada",
@@ -726,12 +774,23 @@ export async function publishExistingPost(params: {
       }
 
       try {
-        await publishToAccount({
+        const publication = await publishToAccount({
           account,
           post,
           coverUrl: params.coverUrl,
           caption: fullCaption,
         })
+
+        if (publication.status === "caption_missing") {
+          return {
+            accountId: account.id,
+            username: account.username,
+            status: "error",
+            error: publication.errorMessage,
+            alreadyPublished: true,
+            retryable: false,
+          }
+        }
 
         return {
           accountId: account.id,
