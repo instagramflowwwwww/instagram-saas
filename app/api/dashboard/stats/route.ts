@@ -83,7 +83,7 @@ function uniqueAccounts(
       id: string
       username: string
       profilePicture: string | null
-    }
+    } | null
   }>
 ) {
   const map = new Map<
@@ -92,7 +92,7 @@ function uniqueAccounts(
   >()
 
   logs.forEach((log) => {
-    map.set(log.instagramAccount.id, log.instagramAccount)
+    if (log.instagramAccount) map.set(log.instagramAccount.id, log.instagramAccount)
   })
 
   return Array.from(map.values())

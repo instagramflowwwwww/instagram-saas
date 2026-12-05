@@ -84,6 +84,7 @@ type HistoryData = {
     publishing: number
     draft: number
     cancelled: number
+    retryable: number
   }
   accounts: Account[]
   pagination: {
@@ -420,7 +421,7 @@ export default function HistoryPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {((data?.summary.failed || 0) > 0 || (data?.summary.partial || 0) > 0) && (
+          {(data?.summary.retryable || 0) > 0 && (
             <button
               type="button"
               onClick={() => void retryAllFailed()}
@@ -769,7 +770,7 @@ export default function HistoryPage() {
                             <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-600">
                               Entregas por conta
                             </p>
-                            {post.errorCount > 0 && (
+                            {post.logs.some((log) => log.status === "error" && !log.mediaId) && (
                               <button
                                 onClick={(event) => {
                                   event.stopPropagation()
@@ -785,7 +786,7 @@ export default function HistoryPage() {
                                 )}
                                 {retryingId === post.id
                                   ? "Repetindo..."
-                                  : `Repetir ${post.errorCount} falha${post.errorCount === 1 ? "" : "s"}`}
+                                  : "Repetir falhas recuperáveis"}
                               </button>
                             )}
                           </div>
@@ -794,6 +795,7 @@ export default function HistoryPage() {
                             <div className="space-y-2">
                               {post.logs.map((log, index) => {
                                 const success = log.status === "success"
+                                const publishedWithoutCaption = !success && Boolean(log.mediaId)
                                 return (
                                   <div
                                     key={log.id}
@@ -831,7 +833,7 @@ export default function HistoryPage() {
                                           ) : (
                                             <XCircle size={11} />
                                           )}
-                                          {success ? "Entregue" : "Erro"}
+                                          {success ? "Entregue" : publishedWithoutCaption ? "Publicado sem legenda" : "Erro"}
                                         </span>
                                       </div>
 
@@ -840,23 +842,25 @@ export default function HistoryPage() {
                                           <div className="rounded-lg border border-red-500/15 bg-red-500/[0.07] px-3 py-2 text-xs leading-5 text-red-300">
                                             {log.errorMessage}
                                           </div>
-                                          <button
-                                            onClick={(event) => {
-                                              event.stopPropagation()
-                                              void retryFailed(post, log.instagramAccount.id)
-                                            }}
-                                            disabled={retryingId === `${post.id}:${log.instagramAccount.id}`}
-                                            className="flex items-center gap-1.5 text-[11px] font-medium text-red-300 hover:text-red-200 disabled:opacity-50"
-                                          >
-                                            {retryingId === `${post.id}:${log.instagramAccount.id}` ? (
-                                              <Loader2 size={11} className="animate-spin" />
-                                            ) : (
-                                              <RotateCcw size={11} />
-                                            )}
-                                            {retryingId === `${post.id}:${log.instagramAccount.id}`
-                                              ? "Repetindo..."
-                                              : "Repetir só esta conta"}
-                                          </button>
+                                          {!log.mediaId && (
+                                            <button
+                                              onClick={(event) => {
+                                                event.stopPropagation()
+                                                void retryFailed(post, log.instagramAccount.id)
+                                              }}
+                                              disabled={retryingId === `${post.id}:${log.instagramAccount.id}`}
+                                              className="flex items-center gap-1.5 text-[11px] font-medium text-red-300 hover:text-red-200 disabled:opacity-50"
+                                            >
+                                              {retryingId === `${post.id}:${log.instagramAccount.id}` ? (
+                                                <Loader2 size={11} className="animate-spin" />
+                                              ) : (
+                                                <RotateCcw size={11} />
+                                              )}
+                                              {retryingId === `${post.id}:${log.instagramAccount.id}`
+                                                ? "Repetindo..."
+                                                : "Repetir só esta conta"}
+                                            </button>
+                                          )}
                                         </div>
                                       )}
 

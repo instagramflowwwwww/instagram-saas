@@ -150,7 +150,7 @@ export async function GET(request: Request) {
   const activeAccounts = activeAccountFilter()
 
   try {
-    const [posts, total, groupedStatuses, accounts] = await Promise.all([
+    const [posts, total, groupedStatuses, accounts, retryable] = await Promise.all([
       prisma.post.findMany({
         where: filteredWhere,
         select: {
@@ -205,6 +205,13 @@ export async function GET(request: Request) {
         },
         orderBy: { username: "asc" },
       }),
+      prisma.post.count({
+        where: {
+          userId: session.user.id,
+          status: { in: ["failed", "partial"] },
+          logs: { some: { status: "error", mediaId: null, instagramAccountId: { not: null } } },
+        },
+      }),
     ])
 
     const summary = {
@@ -216,6 +223,7 @@ export async function GET(request: Request) {
       publishing: 0,
       draft: 0,
       cancelled: 0,
+      retryable,
     }
 
     groupedStatuses.forEach((item) => {
@@ -237,7 +245,7 @@ export async function GET(request: Request) {
           thumbnailUrl: post.imageUrl,
           successCount,
           errorCount,
-          accountCount: new Set(post.logs.map((log) => log.instagramAccount.id)).size,
+          accountCount: new Set(post.logs.flatMap((log) => log.instagramAccount ? [log.instagramAccount.id] : [])).size,
         }
       }),
       summary,

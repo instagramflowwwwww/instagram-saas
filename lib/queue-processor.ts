@@ -159,6 +159,7 @@ async function getProgress(postId: string, targetAccountIds: string[]) {
   const processedIds = new Set<string>()
   const successIds = new Set<string>()
   for (const log of logs) {
+    if (!log.instagramAccountId) continue
     if (processedIds.has(log.instagramAccountId)) continue
     processedIds.add(log.instagramAccountId)
     if (log.status === "success") successIds.add(log.instagramAccountId)
@@ -633,6 +634,7 @@ export async function processDueQueue(options: {
 
   const processedByPost = new Map<string, Set<string>>()
   for (const log of progressLogs) {
+    if (!log.instagramAccountId) continue
     const set = processedByPost.get(log.postId) || new Set<string>()
     set.add(log.instagramAccountId)
     processedByPost.set(log.postId, set)

@@ -24,7 +24,11 @@ export async function POST(
   }
 
   const failedItems = await prisma.postingBatchItem.findMany({
-    where: { batchId: batch.id, status: { in: ["failed", "partial"] } },
+    where: {
+      batchId: batch.id,
+      status: { in: ["failed", "partial"] },
+      post: { logs: { some: { status: "error", mediaId: null } } },
+    },
     select: { id: true, postId: true },
   })
   if (failedItems.length === 0) {
@@ -57,6 +61,7 @@ export async function POST(
             where: {
               postId: { in: postIds },
               status: "error",
+              mediaId: null,
             },
           }),
           prisma.post.updateMany({
