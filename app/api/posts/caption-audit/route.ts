@@ -76,7 +76,9 @@ export async function GET(request: Request) {
         const response = await fetchInstagramRequest(url)
         const { payload } = await readJsonResponse(response)
         if (!response.ok || payload?.error) {
-          output.error = "Meta não permitiu consultar legenda (HTTP " + response.status + ")."
+          const code = typeof payload?.error?.code === "number" ? payload.error.code : null
+          const metaMessage = typeof payload?.error?.message === "string" ? payload.error.message.slice(0, 220) : "não informado"
+          output.error = "HTTP " + response.status + ", code " + code + ": " + metaMessage
         } else {
           const actual = typeof payload?.caption === "string" ? payload.caption : ""
           output.actualCaption = actual
