@@ -20,10 +20,6 @@ const STUCK_AFTER_MS = 6 * 60 * 1000
 // Subido pra cobrir uma automação só com 500+ contas numa rodada, sem
 // precisar dividir em várias automações manualmente.
 const ACCOUNT_CHUNK_SIZE = 550
-// Reels com legenda não devem disparar dezenas de contêineres iguais no
-// mesmo instante. Divide as contas em ondas menores por minuto, preservando
-// o texto original de cada mídia e o progresso de cada conta.
-const CAPTIONED_REEL_ACCOUNT_CHUNK_SIZE = 12
 // Quantas automações do MESMO usuário podem rodar por execução, em vez de
 // uma travar as outras em 0% até terminar. Com contas em grande volume
 // (centenas), vale a pena dividir em várias automações menores — cada uma
@@ -259,7 +255,7 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
           },
         },
       },
-      post: { select: { id: true, videoUrl: true, caption: true, hashtags: true } },
+      post: { select: { id: true } },
     },
   })
 
@@ -296,19 +292,12 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
   // consistente entre contas. Girando o ponto de partida a cada vídeo
   // (baseado na posição dele na sequência), quem fica pra trás num vídeo
   // vira prioridade no próximo.
-  const captionedReel = Boolean(
-    item.post.videoUrl && (item.post.caption?.trim() || item.post.hashtags?.trim())
-  )
-  const accountChunkSize = captionedReel
-    ? CAPTIONED_REEL_ACCOUNT_CHUNK_SIZE
-    : ACCOUNT_CHUNK_SIZE
-
   const batchAccountIds = item.batch.accounts.map((account) => account.instagramAccountId)
   const targetAccountIds = item.instagramAccountId
     ? [item.instagramAccountId]
-    : batchAccountIds.length > accountChunkSize
+    : batchAccountIds.length > ACCOUNT_CHUNK_SIZE
       ? (() => {
-          const offset = (item.position * accountChunkSize) % batchAccountIds.length
+          const offset = (item.position * ACCOUNT_CHUNK_SIZE) % batchAccountIds.length
           return [...batchAccountIds.slice(offset), ...batchAccountIds.slice(0, offset)]
         })()
       : batchAccountIds
@@ -331,19 +320,7 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
       return { itemId: item.id, status }
     }
 
-    // Reels com legenda: limitar a onda simultânea reduz picos na API,
-    // sem mudar o texto por mídia e sem criar novas publicações duplicadas.
-    // getProgress continua excluindo contas já publicadas (mesmo em
-    // sucesso parcial), e a próxima execução avança as demais contas.
-    const chunkIds = before.remainingIds.slice(0, accountChunkSize)
-    if (captionedReel && before.remainingIds.length > accountChunkSize) {
-      console.info("[queue] Captioned Reel in controlled account wave", {
-        itemId: item.id,
-        batchId: item.batchId,
-        accountsThisWave: chunkIds.length,
-        remainingBefore: before.remainingIds.length,
-      })
-    }
+    const chunkIds = before.remainingIds.slice(0, ACCOUNT_CHUNK_SIZE)
     const result = await publishExistingPost({
       postId: item.post.id,
       userId: item.batch.userId,
