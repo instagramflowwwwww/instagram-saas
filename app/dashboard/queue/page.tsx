@@ -16,6 +16,7 @@ import {
   Instagram,
   ListChecks,
   Loader2,
+  Pause,
   Play,
   RefreshCw,
   RotateCcw,
@@ -95,6 +96,11 @@ const STATUS: Record<
     label: "Em andamento",
     className: "border-purple-500/20 bg-purple-500/10 text-purple-300",
     icon: Loader2,
+  },
+  paused: {
+    label: "Pausada",
+    className: "border-yellow-500/20 bg-yellow-500/10 text-yellow-300",
+    icon: Pause,
   },
   completed: {
     label: "Concluída",
@@ -200,18 +206,31 @@ export default function QueuePage() {
     )
   }, [data.executorConfigured, loading])
 
-  const callAction = async (key: string, url: string, method = "POST") => {
+  const callAction = async (
+    key: string,
+    url: string,
+    method = "POST",
+    batchAction?: "pause" | "resume",
+  ) => {
     setWorking(key)
     try {
-      const response = await fetch(url, { method })
+      const response = await fetch(url, {
+        method,
+        ...(batchAction ? {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: batchAction }),
+        } : {}),
+      })
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.error || "A ação não foi concluída")
       await load(true)
-      const successMessage = key.startsWith("retry-")
-        ? "Falhas colocadas novamente na fila."
-        : key.startsWith("cancel-")
-          ? "Automação cancelada."
-          : "Fila processada com sucesso."
+      const messages: Record<string, string> = {
+        retry: "Falhas colocadas novamente na fila.",
+        cancel: "Automação cancelada.",
+        pause: "Automação pausada.",
+        resume: "Automação retomada.",
+      }
+      const successMessage = messages[key.split("-")[0]] || "Fila processada com sucesso."
       toast.success(successMessage)
     } catch (actionError) {
       toast.error(actionError instanceof Error ? actionError.message : "A ação não foi concluída")
@@ -222,7 +241,7 @@ export default function QueuePage() {
 
   const batches = useMemo(() => {
     if (filter === "active") {
-      return data.batches.filter((batch) => ["scheduled", "processing"].includes(batch.status))
+      return data.batches.filter((batch) => ["scheduled", "processing", "paused"].includes(batch.status))
     }
     if (filter === "done") {
       return data.batches.filter((batch) =>
@@ -486,8 +505,11 @@ export default function QueuePage() {
             const isExpanded = expanded.includes(batch.id)
             const progress = batch.totalItems > 0 ? Math.round((batch.processedItems / batch.totalItems) * 100) : 0
             const nextItem = batch.items.find((item) => item.status === "pending")
-            const canCancel = ["scheduled", "processing"].includes(batch.status)
-            const canRetry = batch.items.some(
+            const paused = batch.status === "paused"
+            const canPause = ["scheduled", "processing"].includes(batch.status)
+            const canCancel = canPause || paused
+            const batchAction = paused ? "resume" : "pause"
+            const canRetry = !paused && batch.items.some(
               (item) => ["failed", "partial"].includes(item.status) &&
                 item.post?.logs.some((log) => log.status === "error" && !log.mediaId)
             )
@@ -514,7 +536,25 @@ export default function QueuePage() {
                         Início {formatDate(batch.startAt)} · intervalo de {batch.intervalMinutes} min · {batch.totalItems} {batch.publicationType === "story" ? "Story(s)" : "mídia(s)"}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(canPause || paused) && (
+                        <button
+                          type="button"
+                          onClick={() => callAction(
+                            batchAction + "-" + batch.id,
+                            "/api/batches/" + batch.id,
+                            "PATCH",
+                            batchAction,
+                          )}
+                          disabled={working !== null}
+                          className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-gray-200 hover:bg-white/10 disabled:opacity-50"
+                        >
+                          {working === batchAction + "-" + batch.id
+                            ? <Loader2 size={13} className="animate-spin" />
+                            : paused ? <Play size={13} /> : <Pause size={13} />}
+                          {paused ? "Retomar" : "Pausar"}
+                        </button>
+                      )}
                       {canRetry && (
                         <button
                           onClick={() => callAction(`retry-${batch.id}`, `/api/batches/${batch.id}/retry`)}
