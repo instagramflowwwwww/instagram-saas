@@ -177,7 +177,10 @@ async function metaRequest(
   graphBase: string,
   path: string,
   accountId: string,
-  options: RequestInit & { searchParams?: Record<string, string> } = {}
+  options: RequestInit & {
+    searchParams?: Record<string, string>
+    onHeaders?: (headers: Headers) => void
+  } = {}
 ) {
   const url = new URL(`${graphBase}/${path.replace(/^\//, "")}`)
 
@@ -185,8 +188,9 @@ async function metaRequest(
     url.searchParams.set(key, value)
   })
 
-  const { searchParams: _searchParams, ...requestOptions } = options
+  const { searchParams: _searchParams, onHeaders, ...requestOptions } = options
   const response = await fetchInstagramRequest(url, requestOptions)
+  onHeaders?.(response.headers)
   logMetaUsageHeaders(path, accountId, response)
   const { payload, raw } = await readJsonResponse(response)
 
@@ -307,7 +311,7 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
   // /media_publish devolve o erro na hora (já tratado como "limite de
   // publicação atingido" mais abaixo nesse mesmo arquivo). Testador segue
   // checando antes, como sempre foi.
-  if (isUnifiedAccount(account)) return
+  if (isUnifiedAccount(account)) return null
 
   try {
     const payload = await metaRequest(
@@ -344,6 +348,11 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
           : DEFAULT_PUBLISH_LIMIT_RETRY_MS
       throw error
     }
+
+    return entry?.quota_usage != null && Number.isFinite(usage) && usage >= 0 &&
+      Number.isFinite(total) && total > 0
+      ? { usage, total }
+      : null
   } catch (error) {
     if (isPublishingLimitError(error) || isInstagramDisconnectError(error)) {
       throw error
@@ -362,6 +371,7 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
       accountId: account.id,
       message: error instanceof Error ? error.message : String(error),
     })
+    return null
   }
 }
 
@@ -522,6 +532,7 @@ async function publishContainer(
   containerId: string,
   token: string
 ) {
+  let metaRequestId: string | null = null
   const payload = await metaRequest(
     graphBaseForAccount(account),
     `${account.igUserId}/media_publish`,
@@ -533,12 +544,17 @@ async function publishContainer(
         creation_id: containerId,
         access_token: token,
       }),
+      onHeaders: (headers) => {
+        const id = headers.get("x-fb-request-id") || headers.get("x-fb-trace-id")
+        if (id && /^[\w-]{8,100}$/.test(id)) metaRequestId = id
+      },
     }
   )
 
   if (!payload.id) throw new Error("A Meta não retornou o ID da publicação.")
   return {
     mediaId: String(payload.id),
+    metaRequestId,
     // A Meta pode publicar o Reel e descartar a legenda. O ID, sozinho,
     // não significa que todos os dados enviados foram anexados.
     configIssue: typeof payload.config_issue === "string" ? payload.config_issue : null,
@@ -641,7 +657,7 @@ async function publishToAccount(params: {
 
     try {
       const token = await refreshAccessTokenIfNeeded(params.account)
-      await ensurePublishingQuota(params.account, token)
+      const quota = await ensurePublishingQuota(params.account, token)
       const containerId = await createContainer({
         account: params.account,
         token,
@@ -654,7 +670,15 @@ async function publishToAccount(params: {
 
       await waitUntilReady(params.account, containerId, token)
       stage = "publish"
-      const { mediaId, configIssue } = await publishContainer(params.account, containerId, token)
+      const { mediaId, configIssue, metaRequestId } = await publishContainer(params.account, containerId, token)
+      const captionReceipt = [
+        quota ? `Cota antes do envio ${quota.usage}/${quota.total}.` : null,
+        metaRequestId ? `Referência da Meta ${metaRequestId}.` : null,
+        configIssue && /^[A-Z_]{3,80}$/.test(configIssue)
+          ? `Código da Meta ${configIssue}.`
+          : null,
+      ].filter(Boolean).join(" ")
+      const receiptSuffix = captionReceipt ? ` ${captionReceipt}` : ""
 
       await prisma.instagramAccount.updateMany({
         where: { id: params.account.id },
@@ -671,7 +695,7 @@ async function publishToAccount(params: {
         const errorMessage =
           "A Meta publicou a mídia sem legenda/hashtags (CAPTION_NOT_ATTACHED). " +
           "O vídeo já está no Instagram; edite a legenda pelo aplicativo. " +
-          "Não repita esta publicação, pois criaria uma duplicata."
+          "Não repita esta publicação, pois criaria uma duplicata." + receiptSuffix
         await replacePostLogSafely({
           postId: params.post.id,
           accountId: params.account.id,
@@ -703,11 +727,13 @@ async function publishToAccount(params: {
           const errorMessage =
             verification.reason +
             " O vídeo já foi publicado; confirme/edite a legenda no Instagram. " +
-            "Não republique para evitar duplicata."
+            "Não republique para evitar duplicata." + receiptSuffix
           console.warn("Instagram caption not verified after media_publish", {
             accountId: params.account.id,
             mediaId,
             reason: verification.reason,
+            quota,
+            metaRequestId,
           })
           await replacePostLogSafely({
             postId: params.post.id,
@@ -718,6 +744,12 @@ async function publishToAccount(params: {
           })
           return { status: "caption_missing" as const, errorMessage }
         }
+        console.info("Instagram caption verified after media_publish", {
+          accountId: params.account.id,
+          mediaId,
+          quota,
+          metaRequestId,
+        })
       }
       await replacePostLogSafely({
         postId: params.post.id,
