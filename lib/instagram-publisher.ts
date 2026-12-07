@@ -451,15 +451,26 @@ async function createContainer(params: {
     if (params.caption) body.set("caption", params.caption)
   }
 
+  const request: RequestInit = {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  }
+
+  if (params.publicationType !== "story" && params.videoUrl && params.caption) {
+    const { access_token: token, ...reel } = Object.fromEntries(body)
+    request.headers = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    }
+    request.body = JSON.stringify({ ...reel, share_to_feed: true })
+  }
+
   const payload = await metaRequest(
     graphBaseForAccount(params.account),
     `${params.account.igUserId}/media`,
     params.account.id,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-    }
+    request
   )
 
   if (!payload.id) throw new Error("A Meta não retornou o contêiner da publicação.")
