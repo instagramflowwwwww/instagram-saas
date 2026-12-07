@@ -74,7 +74,7 @@ export async function refreshBatchStats(batchId: string) {
     (counts.get("pending") || 0) < batch.totalItems
 
   let status = batch.status
-  if (status !== "cancelled") {
+  if (status !== "cancelled" && status !== "paused") {
     if (processedItems >= batch.totalItems && batch.totalItems > 0) {
       status = failed > 0 || partial > 0 ? "completed_with_errors" : "completed"
     } else {
@@ -82,15 +82,22 @@ export async function refreshBatchStats(batchId: string) {
     }
   }
 
-  return prisma.postingBatch.update({
-    where: { id: batchId },
-    data: {
-      status,
-      processedItems,
-      successItems: published + partial,
-      failedItems: failed + partial,
-    },
-  })
+  try {
+    return await prisma.postingBatch.update({
+      where: { id: batchId, status: batch.status },
+      data: {
+        status,
+        processedItems,
+        successItems: published + partial,
+        failedItems: failed + partial,
+      },
+    })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      return prisma.postingBatch.findUnique({ where: { id: batchId } })
+    }
+    throw error
+  }
 }
 
 async function recoverStuckItems(userId?: string) {
@@ -228,7 +235,11 @@ async function finalizeItem(params: {
 
 async function processCandidate(candidateId: string): Promise<ProcessedQueueItem | null> {
   const claim = await prisma.postingBatchItem.updateMany({
-    where: { id: candidateId, status: "pending" },
+    where: {
+      id: candidateId,
+      status: "pending",
+      batch: { status: { in: ["scheduled", "processing"] } },
+    },
     data: {
       status: "processing",
       processingStartedAt: new Date(),
@@ -251,6 +262,14 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
       post: { select: { id: true, videoUrl: true, caption: true, hashtags: true } },
     },
   })
+
+  if (item?.batch.status === "paused") {
+    await prisma.postingBatchItem.updateMany({
+      where: { id: item.id, status: "processing" },
+      data: { status: "pending", processingStartedAt: null },
+    })
+    return null
+  }
 
   if (!item || !item.post || item.batch.status === "cancelled") {
     if (item) {

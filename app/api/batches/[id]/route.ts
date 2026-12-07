@@ -6,6 +6,43 @@ import { prisma } from "@/lib/prisma"
 
 export const runtime = "nodejs"
 
+export async function PATCH(
+  request: Request,
+  context: { params: { id: string } }
+) {
+  const session = await getServerSession(authOptions)
+  if (!session?.user?.id) {
+    return NextResponse.json({ error: "Não autorizado" }, { status: 401 })
+  }
+
+  const body = await request.json().catch(() => null)
+  if (body?.action !== "pause" && body?.action !== "resume") {
+    return NextResponse.json({ error: "Selecione Pausar ou Retomar." }, { status: 400 })
+  }
+
+  const where = { id: context.params.id, userId: session.user.id }
+  const pausing = body.action === "pause"
+  const status = pausing ? "paused" : "scheduled"
+  const allowed = pausing ? ["scheduled", "processing"] : ["paused"]
+  const updated = await prisma.postingBatch.updateMany({
+    where: { ...where, status: { in: allowed } },
+    data: { status },
+  })
+
+  if (updated.count > 0) return NextResponse.json({ success: true, status })
+
+  const batch = await prisma.postingBatch.findFirst({ where, select: { status: true } })
+  if (!batch) {
+    return NextResponse.json({ error: "Automação não encontrada." }, { status: 404 })
+  }
+  if (batch.status === status) return NextResponse.json({ success: true, status })
+
+  return NextResponse.json(
+    { error: "A automação não está no estado necessário para essa ação." },
+    { status: 409 }
+  )
+}
+
 export async function DELETE(
   _request: Request,
   context: { params: { id: string } }
