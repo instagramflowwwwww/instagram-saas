@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import {
   INSTAGRAM_OFFICIAL_CONNECTION,
   isInstagramAccountUsable,
@@ -435,6 +436,11 @@ async function refreshAccessTokenIfNeeded(account: OfficialAccount) {
   return token
 }
 
+function getMetaRequestId(headers: Headers) {
+  const id = headers.get("x-fb-request-id") || headers.get("x-fb-trace-id")
+  return id && /^[\w-]{8,100}$/.test(id) ? id : null
+}
+
 async function createContainer(params: {
   account: OfficialAccount
   token: string
@@ -467,24 +473,37 @@ async function createContainer(params: {
     body,
   }
 
+  let captionHash: string | null = null
   if (params.publicationType !== "story" && params.videoUrl && params.caption) {
     const { access_token: token, ...reel } = Object.fromEntries(body)
     request.headers = {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     }
-    request.body = JSON.stringify({ ...reel, share_to_feed: true })
+    const serialized = JSON.stringify({ ...reel, share_to_feed: true })
+    request.body = serialized
+    // Registra o campo serializado no envio, sem registrar a legenda em si.
+    const sentCaption: unknown = JSON.parse(serialized).caption
+    if (typeof sentCaption === "string") {
+      captionHash = createHash("sha256").update(sentCaption, "utf8").digest("hex")
+    }
   }
 
+  let containerRequestId: string | null = null
   const payload = await metaRequest(
     graphBaseForAccount(params.account),
     `${params.account.igUserId}/media`,
     params.account.id,
-    request
+    {
+      ...request,
+      onHeaders: (headers) => {
+        containerRequestId = getMetaRequestId(headers)
+      },
+    }
   )
 
   if (!payload.id) throw new Error("A Meta não retornou o contêiner da publicação.")
-  return String(payload.id)
+  return { containerId: String(payload.id), captionHash, containerRequestId }
 }
 
 async function waitUntilReady(
@@ -545,8 +564,7 @@ async function publishContainer(
         access_token: token,
       }),
       onHeaders: (headers) => {
-        const id = headers.get("x-fb-request-id") || headers.get("x-fb-trace-id")
-        if (id && /^[\w-]{8,100}$/.test(id)) metaRequestId = id
+        metaRequestId = getMetaRequestId(headers)
       },
     }
   )
@@ -658,7 +676,7 @@ async function publishToAccount(params: {
     try {
       const token = await refreshAccessTokenIfNeeded(params.account)
       const quota = await ensurePublishingQuota(params.account, token)
-      const containerId = await createContainer({
+      const { containerId, captionHash, containerRequestId } = await createContainer({
         account: params.account,
         token,
         imageUrl: params.post.imageUrl || "",
@@ -672,6 +690,8 @@ async function publishToAccount(params: {
       stage = "publish"
       const { mediaId, configIssue, metaRequestId } = await publishContainer(params.account, containerId, token)
       const captionReceipt = [
+        captionHash ? `SHA-256 da legenda enviada ${captionHash}.` : null,
+        containerRequestId && captionHash ? `Referência do contêiner da Meta ${containerRequestId}.` : null,
         quota ? `Cota antes do envio ${quota.usage}/${quota.total}.` : null,
         metaRequestId ? `Referência da Meta ${metaRequestId}.` : null,
         configIssue && /^[A-Z_]{3,80}$/.test(configIssue)
@@ -749,6 +769,8 @@ async function publishToAccount(params: {
           mediaId,
           quota,
           metaRequestId,
+          captionHash,
+          containerRequestId,
         })
       }
       await replacePostLogSafely({
