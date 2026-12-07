@@ -43,6 +43,20 @@ type PerformancePost = {
 
 type PeriodKey = "today" | "yesterday" | "month" | "total"
 type SortKey = "recent" | "views" | "likes" | "comments"
+type ViewMode = "accounts" | "videos"
+
+type TopVideo = {
+  postId: string
+  caption: string | null
+  videoUrl: string | null
+  imageUrl: string | null
+  coverUrl: string | null
+  publishedAt: string
+  accountCount: number
+  totalViews: number
+  totalLikes: number
+  totalComments: number
+}
 
 type PeriodOption = {
   value: PeriodKey
@@ -173,12 +187,36 @@ function getPerformanceUrl(
   return query ? `/api/posts/performance?${query}` : "/api/posts/performance"
 }
 
+function getTopVideosUrl(
+  period: PeriodKey,
+  options: { accountIds?: string[] | null; usernames?: Set<string> | null } = {}
+) {
+  const range = getPeriodRange(period)
+  const params = new URLSearchParams()
+
+  if (range) {
+    params.set("from", range.from.toISOString())
+    params.set("to", range.to.toISOString())
+  }
+  if (options.accountIds?.length) params.set("accountIds", options.accountIds.join(","))
+  if (options.usernames?.size) params.set("usernames", Array.from(options.usernames).join(","))
+
+  const query = params.toString()
+  return query
+    ? `/api/posts/performance/top-videos?${query}`
+    : "/api/posts/performance/top-videos"
+}
+
 export default function PerformancePage() {
   const [posts, setPosts] = useState<PerformancePost[]>([])
   const [groups, setGroups] = useState<AccountGroup[]>([])
   const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([])
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodKey>("today")
   const [sortBy, setSortBy] = useState<SortKey>("recent")
+  const [viewMode, setViewMode] = useState<ViewMode>("accounts")
+  const [topVideos, setTopVideos] = useState<TopVideo[]>([])
+  const [topVideosLoading, setTopVideosLoading] = useState(true)
+  const [topVideosError, setTopVideosError] = useState("")
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -413,6 +451,36 @@ export default function PerformancePage() {
     }
   }, [selectedPeriod, sortBy, selectedAccountIds, folderUsernames])
 
+  // Só busca o ranking por vídeo quando essa aba está ativa — sem isso,
+  // toda troca de período/pasta dispararia os dois modos ao mesmo tempo.
+  useEffect(() => {
+    if (viewMode !== "videos") return
+    const controller = new AbortController()
+    setTopVideosLoading(true)
+    setTopVideosError("")
+
+    fetch(getTopVideosUrl(selectedPeriod, { accountIds: selectedAccountIds, usernames: folderUsernames }), {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const payload = await response.json()
+        if (!response.ok) throw new Error(payload?.error || "Não foi possível carregar o ranking.")
+        setTopVideos(Array.isArray(payload) ? payload : [])
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return
+        setTopVideosError(
+          error instanceof Error ? error.message : "Não foi possível carregar o ranking."
+        )
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setTopVideosLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [viewMode, selectedPeriod, selectedAccountIds, folderUsernames])
+
   const [storiesSummary, setStoriesSummary] = useState<{
     totalViews: number
     storiesCount: number
@@ -570,21 +638,56 @@ export default function PerformancePage() {
             })}
           </div>
 
-          <label className="flex h-10 items-center gap-2 rounded-xl border border-white/[0.07] bg-[#0d0d10] px-3 text-xs text-gray-500">
-            <span className="whitespace-nowrap">Ordenar por</span>
-            <select
-              value={sortBy}
-              onChange={(event) => setSortBy(event.target.value as SortKey)}
-              aria-label="Ordenar publicações por"
-              className="min-w-0 cursor-pointer bg-transparent font-medium text-gray-200 outline-none"
+          <div
+            role="tablist"
+            aria-label="Ver performance por"
+            className="inline-flex rounded-xl border border-white/[0.07] bg-[#0d0d10] p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "accounts"}
+              onClick={() => setViewMode("accounts")}
+              className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+                viewMode === "accounts"
+                  ? "bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/30"
+                  : "text-gray-500 hover:bg-white/[0.04] hover:text-white"
+              }`}
             >
-              {SORT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value} className="bg-[#0d0d10]">
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
+              Por conta
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "videos"}
+              onClick={() => setViewMode("videos")}
+              className={`rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+                viewMode === "videos"
+                  ? "bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/30"
+                  : "text-gray-500 hover:bg-white/[0.04] hover:text-white"
+              }`}
+            >
+              Vídeos que mais performam
+            </button>
+          </div>
+
+          {viewMode === "accounts" && (
+            <label className="flex h-10 items-center gap-2 rounded-xl border border-white/[0.07] bg-[#0d0d10] px-3 text-xs text-gray-500">
+              <span className="whitespace-nowrap">Ordenar por</span>
+              <select
+                value={sortBy}
+                onChange={(event) => setSortBy(event.target.value as SortKey)}
+                aria-label="Ordenar publicações por"
+                className="min-w-0 cursor-pointer bg-transparent font-medium text-gray-200 outline-none"
+              >
+                {SORT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value} className="bg-[#0d0d10]">
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           <button
             type="button"
@@ -724,13 +827,13 @@ export default function PerformancePage() {
         />
       </div>
 
-      {loading && (
+      {viewMode === "accounts" && loading && (
         <div className="flex items-center justify-center py-20">
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-purple-500 border-t-transparent" />
         </div>
       )}
 
-      {!loading && !pageError && posts.length === 0 && (
+      {viewMode === "accounts" && !loading && !pageError && posts.length === 0 && (
         <div className="rounded-xl border border-white/5 bg-[#0d0d10] p-16 text-center">
           <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-purple-500/10">
             <TrendingUp size={24} className="text-purple-400" />
@@ -745,7 +848,7 @@ export default function PerformancePage() {
         </div>
       )}
 
-      {!loading && posts.length > 0 && (
+      {viewMode === "accounts" && !loading && posts.length > 0 && (
         <div className="rounded-2xl border border-white/5 bg-[#0d0d10] p-2">
           <div className="flex items-center justify-between px-3 py-3">
             <h2 className="text-sm font-bold text-white">Publicações</h2>
@@ -842,6 +945,102 @@ export default function PerformancePage() {
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {viewMode === "videos" && topVideosLoading && (
+        <div className="flex items-center justify-center py-20">
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-purple-500 border-t-transparent" />
+        </div>
+      )}
+
+      {viewMode === "videos" && !topVideosLoading && topVideosError && (
+        <div className="rounded-xl border border-red-500/20 bg-red-500/[0.04] p-6 text-center text-sm text-red-300">
+          {topVideosError}
+        </div>
+      )}
+
+      {viewMode === "videos" && !topVideosLoading && !topVideosError && topVideos.length === 0 && (
+        <div className="rounded-xl border border-white/5 bg-[#0d0d10] p-16 text-center">
+          <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-purple-500/10">
+            <TrendingUp size={24} className="text-purple-400" />
+          </div>
+          <h3 className="mb-2 font-semibold text-white">Nenhum vídeo neste período</h3>
+          <p className="mx-auto max-w-sm text-sm text-gray-500">
+            Selecione outro período ou publique novos conteúdos para acompanhar o ranking aqui.
+          </p>
+        </div>
+      )}
+
+      {viewMode === "videos" && !topVideosLoading && topVideos.length > 0 && (
+        <div className="rounded-2xl border border-white/5 bg-[#0d0d10] p-2">
+          <div className="flex items-center justify-between px-3 py-3">
+            <h2 className="text-sm font-bold text-white">Vídeos que mais performam</h2>
+            <span className="text-[11px] text-gray-600">
+              soma de todas as contas em que foi publicado
+            </span>
+          </div>
+
+          <div className="space-y-2 px-2 pb-2">
+            {topVideos.map((video, index) => {
+              const thumbnail = video.coverUrl || video.imageUrl
+              return (
+                <div
+                  key={video.postId}
+                  className="flex w-full min-w-0 max-w-full flex-col gap-4 overflow-hidden rounded-xl border border-white/5 bg-[#111114] p-4 transition-colors hover:border-purple-400/20 hover:bg-[#15121c] lg:flex-row lg:items-center"
+                >
+                  <div className="flex w-full min-w-0 flex-1 items-center gap-3 lg:w-0">
+                    <span className="w-6 flex-shrink-0 text-center text-sm font-bold text-gray-600">
+                      #{index + 1}
+                    </span>
+                    {thumbnail ? (
+                      <img
+                        src={thumbnail}
+                        alt="Capa do vídeo"
+                        className="h-11 w-11 flex-shrink-0 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-purple-500 to-pink-500">
+                        <Play size={16} className="text-white" />
+                      </div>
+                    )}
+
+                    <div className="w-0 min-w-0 flex-1 overflow-hidden">
+                      <p
+                        className="block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium text-white"
+                        title={video.caption || "Sem legenda"}
+                      >
+                        {video.caption || "Sem legenda"}
+                      </p>
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        publicado em {numberFormatter.format(video.accountCount)}{" "}
+                        {video.accountCount === 1 ? "conta" : "contas"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-4 lg:flex-shrink-0">
+                    <div className="flex items-center gap-1.5 text-sm text-gray-300">
+                      <Heart size={14} className="text-pink-400" />
+                      {formatNumber(video.totalLikes)}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-sm text-gray-300">
+                      <MessageCircle size={14} className="text-blue-400" />
+                      {formatNumber(video.totalComments)}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-sm font-semibold text-white">
+                      <Play size={14} className="text-purple-400" />
+                      {formatNumber(video.totalViews)}
+                    </div>
+                  </div>
+
+                  <span className="text-xs text-gray-600 lg:flex-shrink-0">
+                    {new Date(video.publishedAt).toLocaleDateString("pt-BR")}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
     </div>
