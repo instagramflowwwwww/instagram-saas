@@ -89,6 +89,11 @@ const DEFAULT_PUBLISH_LIMIT_RETRY_MS = 24 * 60 * 60 * 1000
 // mais curto que o limite diário de publicação acima, porque costuma
 // liberar sozinho dentro de uma hora.
 const RATE_LIMIT_RETRY_MS = 20 * 60 * 1000
+// A Meta pode aceitar a mídia e publicar o Reel sem a legenda, mesmo sem
+// devolver config_issue. Conferir o campo real da mídia antes de marcar sucesso.
+const CAPTION_VERIFICATION_ATTEMPTS = 2
+const CAPTION_VERIFICATION_RETRY_MS = 2_500
+const CAPTION_VERIFICATION_TIMEOUT_MS = 12_000
 
 type InstagramOperationError = Error & {
   metaCode?: number
@@ -526,6 +531,65 @@ async function publishContainer(
   }
 }
 
+function normalizePublishedCaption(value: unknown) {
+  return typeof value === "string"
+    ? value.normalize("NFC").replace(/\s+/g, " ").trim()
+    : ""
+}
+
+// Somente leitura: o media_publish já criou o Reel. Uma verificação falha
+// NUNCA autoriza novo media_publish, pois isso duplicaria a publicação.
+// A segunda leitura tolera propagação assíncrona do campo caption na Meta.
+async function verifyPublishedCaption(params: {
+  account: OfficialAccount
+  mediaId: string
+  token: string
+  expectedCaption: string
+}): Promise<{ verified: boolean; reason: string }> {
+  const expected = normalizePublishedCaption(params.expectedCaption)
+  if (!expected) return { verified: true, reason: "" }
+
+  let reason = "A Meta não confirmou a legenda publicada."
+  for (let attempt = 0; attempt < CAPTION_VERIFICATION_ATTEMPTS; attempt += 1) {
+    if (attempt > 0) await sleep(CAPTION_VERIFICATION_RETRY_MS)
+
+    try {
+      const payload = await metaRequest(
+        graphBaseForAccount(params.account),
+        params.mediaId,
+        params.account.id,
+        {
+          searchParams: {
+            fields: "id,caption",
+            access_token: params.token,
+          },
+          signal: AbortSignal.timeout(CAPTION_VERIFICATION_TIMEOUT_MS),
+        }
+      )
+
+      if (typeof payload.caption !== "string") {
+        reason = "A Meta não retornou o campo caption na consulta da mídia."
+        continue
+      }
+
+      const actual = normalizePublishedCaption(payload.caption)
+      if (actual === expected) {
+        return { verified: true, reason: "" }
+      }
+
+      reason = actual
+        ? "A Meta retornou uma legenda diferente da que foi enviada."
+        : "A Meta retornou a publicação com a legenda vazia."
+    } catch (error) {
+      reason =
+        "Não foi possível verificar a legenda na Meta: " +
+        (error instanceof Error ? error.message : "resposta indisponível")
+    }
+  }
+
+  return { verified: false, reason }
+}
+
 function isRetryablePrePublishError(error: unknown) {
   const metaCode = (error as Error & { metaCode?: number })?.metaCode
   if ([4, 17, 32].includes(metaCode || -1)) return true
@@ -587,7 +651,9 @@ async function publishToAccount(params: {
         },
       })
 
-      if (params.caption && configIssue === "CAPTION_NOT_ATTACHED") {
+      // O aviso oficial é conclusivo, mas sua AUSÊNCIA não é prova de
+      // legenda anexada (reproduzido em automações com Reels 1 e 4 sem texto).
+      if (params.caption && configIssue?.includes("CAPTION_NOT_ATTACHED")) {
         const errorMessage =
           "A Meta publicou a mídia sem legenda/hashtags (CAPTION_NOT_ATTACHED). " +
           "O vídeo já está no Instagram; edite a legenda pelo aplicativo. " +
@@ -608,6 +674,36 @@ async function publishToAccount(params: {
           mediaId,
           configIssue,
         })
+      }
+
+      if (params.caption && params.post.publicationType !== "story") {
+        const verification = await verifyPublishedCaption({
+          account: params.account,
+          mediaId,
+          token,
+          expectedCaption: params.caption,
+        })
+        if (!verification.verified) {
+          // Não classificar como sucesso só porque /media_publish retornou ID.
+          // Gravar o ID mesmo em erro impede repetição automática ou manual.
+          const errorMessage =
+            verification.reason +
+            " O vídeo já foi publicado; confirme/edite a legenda no Instagram. " +
+            "Não republique para evitar duplicata."
+          console.warn("Instagram caption not verified after media_publish", {
+            accountId: params.account.id,
+            mediaId,
+            reason: verification.reason,
+          })
+          await replacePostLogSafely({
+            postId: params.post.id,
+            accountId: params.account.id,
+            status: "error",
+            mediaId,
+            errorMessage,
+          })
+          return { status: "caption_missing" as const, errorMessage }
+        }
       }
       await replacePostLogSafely({
         postId: params.post.id,
