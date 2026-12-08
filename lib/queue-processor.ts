@@ -8,6 +8,8 @@ import { publishExistingPost } from "@/lib/instagram-publisher"
 import { prisma } from "@/lib/prisma"
 
 const MAX_ITEM_ATTEMPTS = 3
+const DEFERRED_LOG_PREFIX = "retry-after:"
+const DEFERRED_RETRY_FALLBACK_MS = 3 * 60 * 1000
 // Tem que ficar acima do maxDuration da cron (280s em
 // app/api/cron/process-queue/route.ts) — senão um item que ainda está
 // processando de verdade, só que demorado, seria liberado de volta como
@@ -70,7 +72,7 @@ export async function refreshBatchStats(batchId: string) {
     (counts.get("pending") || 0) < batch.totalItems
 
   let status = batch.status
-  if (status !== "cancelled") {
+  if (status !== "cancelled" && status !== "paused") {
     if (processedItems >= batch.totalItems && batch.totalItems > 0) {
       status = failed > 0 || partial > 0 ? "completed_with_errors" : "completed"
     } else {
@@ -78,15 +80,22 @@ export async function refreshBatchStats(batchId: string) {
     }
   }
 
-  return prisma.postingBatch.update({
-    where: { id: batchId },
-    data: {
-      status,
-      processedItems,
-      successItems: published + partial,
-      failedItems: failed + partial,
-    },
-  })
+  try {
+    return await prisma.postingBatch.update({
+      where: { id: batchId, status: batch.status },
+      data: {
+        status,
+        processedItems,
+        successItems: published + partial,
+        failedItems: failed + partial,
+      },
+    })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      return prisma.postingBatch.findUnique({ where: { id: batchId } })
+    }
+    throw error
+  }
 }
 
 async function recoverStuckItems(userId?: string) {
@@ -149,19 +158,40 @@ async function getProgress(postId: string, targetAccountIds: string[]) {
       where: {
         postId,
         instagramAccountId: { in: targetAccountIds },
-        status: { in: ["success", "error"] },
+        status: { in: ["success", "error", "deferred"] },
       },
       orderBy: { createdAt: "desc" },
-      select: { instagramAccountId: true, status: true },
+      select: { instagramAccountId: true, status: true, errorMessage: true },
     }),
   ])
 
+  const seenIds = new Set<string>()
   const processedIds = new Set<string>()
   const successIds = new Set<string>()
+  const deferredIds = new Set<string>()
+  let nextDeferredAt: Date | null = null
+  const now = Date.now()
+  // O último resultado por conta prevalece. "deferred" preserva o bloqueio
+  // temporário da Meta sem impedir outras contas de publicar a mesma mídia.
   for (const log of logs) {
-    if (processedIds.has(log.instagramAccountId)) continue
-    processedIds.add(log.instagramAccountId)
-    if (log.status === "success") successIds.add(log.instagramAccountId)
+    const accountId = log.instagramAccountId
+    if (!accountId || seenIds.has(accountId)) continue
+    seenIds.add(accountId)
+    if (log.status === "deferred") {
+      const raw = log.errorMessage || ""
+      const retryMs = raw.startsWith(DEFERRED_LOG_PREFIX)
+        ? Date.parse(raw.slice(DEFERRED_LOG_PREFIX.length))
+        : NaN
+      if (Number.isFinite(retryMs) && retryMs > now) {
+        deferredIds.add(accountId)
+        if (!nextDeferredAt || retryMs < nextDeferredAt.getTime()) {
+          nextDeferredAt = new Date(retryMs)
+        }
+      }
+      continue
+    }
+    processedIds.add(accountId)
+    if (log.status === "success") successIds.add(accountId)
   }
 
   const usableIds = accounts
@@ -170,7 +200,7 @@ async function getProgress(postId: string, targetAccountIds: string[]) {
   const usableSet = new Set(usableIds)
 
   const remainingIds = targetAccountIds.filter(
-    (accountId) => usableSet.has(accountId) && !processedIds.has(accountId)
+    (accountId) => usableSet.has(accountId) && !processedIds.has(accountId) && !deferredIds.has(accountId)
   )
 
   return {
@@ -178,6 +208,8 @@ async function getProgress(postId: string, targetAccountIds: string[]) {
     processedCount: processedIds.size,
     remainingIds,
     unavailableCount: targetAccountIds.filter((id) => !usableSet.has(id)).length,
+    deferredCount: Array.from(deferredIds).filter((id) => usableSet.has(id)).length,
+    nextDeferredAt,
   }
 }
 
@@ -221,9 +253,38 @@ async function finalizeItem(params: {
   return itemStatus
 }
 
+async function keepItemPending(params: {
+  itemId: string
+  batchId: string
+  postId: string
+  scheduledAt: Date
+  lastError?: string | null
+}) {
+  await prisma.$transaction([
+    prisma.postingBatchItem.update({
+      where: { id: params.itemId },
+      data: {
+        status: "pending",
+        scheduledAt: params.scheduledAt,
+        processingStartedAt: null,
+        lastError: params.lastError || null,
+      },
+    }),
+    prisma.post.update({
+      where: { id: params.postId },
+      data: { status: "scheduled" },
+    }),
+  ])
+  await refreshBatchStats(params.batchId)
+}
+
 async function processCandidate(candidateId: string): Promise<ProcessedQueueItem | null> {
   const claim = await prisma.postingBatchItem.updateMany({
-    where: { id: candidateId, status: "pending" },
+    where: {
+      id: candidateId,
+      status: "pending",
+      batch: { status: { in: ["scheduled", "processing"] } },
+    },
     data: {
       status: "processing",
       processingStartedAt: new Date(),
@@ -246,6 +307,14 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
       post: { select: { id: true } },
     },
   })
+
+  if (item?.batch.status === "paused") {
+    await prisma.postingBatchItem.updateMany({
+      where: { id: item.id, status: "processing" },
+      data: { status: "pending", processingStartedAt: null },
+    })
+    return null
+  }
 
   if (!item || !item.post || item.batch.status === "cancelled") {
     if (item) {
@@ -286,6 +355,13 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
     const before = await getProgress(item.post.id, targetAccountIds)
 
     if (before.remainingIds.length === 0) {
+      if (before.deferredCount > 0 && before.nextDeferredAt) {
+        await keepItemPending({
+          itemId: item.id, batchId: item.batchId, postId: item.post.id,
+          scheduledAt: before.nextDeferredAt, lastError: item.lastError,
+        })
+        return { itemId: item.id, status: "continuing", remainingAccounts: before.deferredCount }
+      }
       const status = await finalizeItem({
         itemId: item.id,
         batchId: item.batchId,
@@ -300,9 +376,6 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
       return { itemId: item.id, status }
     }
 
-    // Cada trabalho executa no máximo ACCOUNT_CHUNK_SIZE contas por ciclo.
-    // Isso mantém a Function curta e permite que outros usuários recebam
-    // tempo de fila no mesmo cron sem um lote grande monopolizar o executor.
     const chunkIds = before.remainingIds.slice(0, ACCOUNT_CHUNK_SIZE)
     const result = await publishExistingPost({
       postId: item.post.id,
@@ -328,16 +401,27 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
       (entry) => entry.status === "error" && entry.retryAfterMs
     )
     if (autoRetryable.length > 0) {
-      const retryAfterMs = Math.max(
-        ...autoRetryable.map((entry) => entry.retryAfterMs || 0)
+      // Cota é por conta, não por lote: guardar o prazo individual
+      // para que as demais contas continuem sem repetir publicações.
+      const retryNow = Date.now()
+      const retryPostId = item.post.id
+      await Promise.all(
+        autoRetryable.map((entry) =>
+          prisma.postLog.updateMany({
+            where: {
+              postId: retryPostId,
+              instagramAccountId: entry.accountId,
+              status: "error",
+            },
+            data: {
+              status: "deferred",
+              errorMessage: DEFERRED_LOG_PREFIX + new Date(
+                retryNow + (entry.retryAfterMs || DEFERRED_RETRY_FALLBACK_MS)
+              ).toISOString(),
+            },
+          })
+        )
       )
-      await prisma.postLog.deleteMany({
-        where: {
-          postId: item.post.id,
-          instagramAccountId: { in: autoRetryable.map((entry) => entry.accountId) },
-          status: "error",
-        },
-      })
       // Mostra o erro de verdade que cada conta recebeu da Meta, em vez de
       // uma frase genérica — mais fácil de diagnosticar qual é o problema
       // (limite de taxa, mídia processando, cota diária etc.) sem precisar
@@ -357,56 +441,41 @@ async function processCandidate(candidateId: string): Promise<ProcessedQueueItem
         .join(" | ")
       const extraCount = autoRetryable.length - SHOWN_ERRORS
       const lastError = `${errorDetails}${extraCount > 0 ? ` (+ ${extraCount} conta(s))` : ""} — nova tentativa agendada automaticamente.`
-      await prisma.$transaction([
-        prisma.postingBatchItem.update({
-          where: { id: item.id },
-          data: {
-            status: "pending",
-            scheduledAt: new Date(Date.now() + retryAfterMs),
-            processingStartedAt: null,
-            lastError,
-          },
-        }),
-        prisma.post.update({
-          where: { id: item.post.id },
-          data: { status: "scheduled" },
-        }),
-      ])
-      await refreshBatchStats(item.batchId)
+      const progress = await getProgress(item.post.id, targetAccountIds)
+      await keepItemPending({
+        itemId: item.id,
+        batchId: item.batchId,
+        postId: item.post.id,
+        scheduledAt: progress.remainingIds.length > 0
+          ? item.scheduledAt
+          : progress.nextDeferredAt || new Date(retryNow + DEFERRED_RETRY_FALLBACK_MS),
+        lastError,
+      })
       return {
         itemId: item.id,
         status: "continuing",
         error: message || undefined,
-        remainingAccounts: autoRetryable.length,
+        remainingAccounts: progress.remainingIds.length + progress.deferredCount,
       }
     }
 
     const after = await getProgress(item.post.id, targetAccountIds)
 
-    if (after.remainingIds.length > 0) {
-      await prisma.$transaction([
-        prisma.postingBatchItem.update({
-          where: { id: item.id },
-          data: {
-            status: "pending",
-            // Não altera o horário original. No próximo minuto o item continua
-            // elegível, mas a seleção justa pode dar a vez a outro usuário.
-            processingStartedAt: null,
-            lastError: message || null,
-          },
-        }),
-        prisma.post.update({
-          where: { id: item.post.id },
-          data: { status: "scheduled" },
-        }),
-      ])
-
-      await refreshBatchStats(item.batchId)
+    if (after.remainingIds.length > 0 || after.deferredCount > 0) {
+      await keepItemPending({
+        itemId: item.id,
+        batchId: item.batchId,
+        postId: item.post.id,
+        scheduledAt: after.remainingIds.length > 0
+          ? item.scheduledAt
+          : after.nextDeferredAt || new Date(Date.now() + DEFERRED_RETRY_FALLBACK_MS),
+        lastError: message || item.lastError,
+      })
       return {
         itemId: item.id,
         status: "continuing",
         error: message || undefined,
-        remainingAccounts: after.remainingIds.length,
+        remainingAccounts: after.remainingIds.length + after.deferredCount,
       }
     }
 
@@ -633,6 +702,7 @@ export async function processDueQueue(options: {
 
   const processedByPost = new Map<string, Set<string>>()
   for (const log of progressLogs) {
+    if (!log.instagramAccountId) continue
     const set = processedByPost.get(log.postId) || new Set<string>()
     set.add(log.instagramAccountId)
     processedByPost.set(log.postId, set)
