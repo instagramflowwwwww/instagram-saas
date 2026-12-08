@@ -135,7 +135,12 @@ async function mapWithConcurrency<T, R>(
 // da Meta: X-App-Usage (por App inteiro) e X-Business-Use-Case-Usage (por
 // par App+conta). Logar isso é a única forma de saber, com dado real, qual
 // dos dois é o que realmente aperta — em vez de adivinhar por print de erro.
-function logMetaUsageHeaders(path: string, accountId: string, response: Response) {
+function logMetaUsageHeaders(
+  path: string,
+  accountId: string,
+  loginType: "tester" | "unified",
+  response: Response
+) {
   const appUsageRaw = response.headers.get("x-app-usage")
   const bucUsageRaw = response.headers.get("x-business-use-case-usage")
   if (!appUsageRaw && !bucUsageRaw) return
@@ -157,6 +162,7 @@ function logMetaUsageHeaders(path: string, accountId: string, response: Response
     console.log("[meta-usage]", {
       path,
       accountId,
+      loginType,
       appUsagePercent: appPercent,
       bucUsagePercent: bucPercent,
     })
@@ -169,7 +175,7 @@ async function metaRequest(
   graphBase: string,
   path: string,
   accountId: string,
-  options: RequestInit & { searchParams?: Record<string, string> } = {}
+  options: RequestInit & { searchParams?: Record<string, string>; loginType?: "tester" | "unified" } = {}
 ) {
   const url = new URL(`${graphBase}/${path.replace(/^\//, "")}`)
 
@@ -177,14 +183,15 @@ async function metaRequest(
     url.searchParams.set(key, value)
   })
 
-  const { searchParams: _searchParams, ...requestOptions } = options
+  const { searchParams: _searchParams, loginType = "tester", ...requestOptions } = options
   const response = await fetchInstagramRequest(url, requestOptions)
-  logMetaUsageHeaders(path, accountId, response)
+  logMetaUsageHeaders(path, accountId, loginType, response)
   const { payload, raw } = await readJsonResponse(response)
 
   if (!response.ok || !payload) {
     console.error("Instagram Graph API error", {
       path,
+      loginType,
       status: response.status,
       body: raw.slice(0, 1200),
     })
@@ -311,6 +318,7 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
           fields: "config,quota_usage",
           access_token: token,
         },
+        loginType: "tester",
       }
     )
 
@@ -451,6 +459,7 @@ async function createContainer(params: {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
+      loginType: isUnifiedAccount(params.account) ? "unified" : "tester",
     }
   )
 
@@ -477,6 +486,7 @@ async function waitUntilReady(
           fields: "status_code,status",
           access_token: token,
         },
+        loginType: unified ? "unified" : "tester",
       }
     )
     const statusCode = String(payload.status_code || "").toUpperCase()
@@ -514,6 +524,7 @@ async function publishContainer(
         creation_id: containerId,
         access_token: token,
       }),
+      loginType: isUnifiedAccount(account) ? "unified" : "tester",
     }
   )
 
