@@ -15,10 +15,10 @@ const DEFERRED_RETRY_FALLBACK_MS = 3 * 60 * 1000
 // processando de verdade, só que demorado, seria liberado de volta como
 // "travado" antes mesmo da function original terminar.
 const STUCK_AFTER_MS = 6 * 60 * 1000
-// Uma execução trata até 48 contas; as seguintes seguem no próximo ciclo.
-// O teto é alinhado ao publicador para reduzir picos na API da Meta, sem
-// modificar os horários agendados dos vídeos nem duplicar posts.
-const ACCOUNT_CHUNK_SIZE = 48
+// Teto solicitado de 550 contas por execução. Acima dele, a fila continua
+// em ciclos subsequentes sem repetir as publicações já registradas.
+// O intervalo agendado entre vídeos permanece inalterado.
+const ACCOUNT_CHUNK_SIZE = 550
 // Quantas automações do MESMO usuário podem rodar por execução, em vez de
 // uma travar as outras em 0% até terminar. Com contas em grande volume
 // (centenas), vale a pena dividir em várias automações menores — cada uma

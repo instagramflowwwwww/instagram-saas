@@ -75,10 +75,9 @@ const MAX_ACCOUNT_ATTEMPTS = 2
 // Tempo de espera antes da fila tentar de novo uma conta que falhou só por
 // demora no processamento da mídia (não é erro de verdade, é timeout nosso).
 const MEDIA_PROCESSING_RETRY_MS = 3 * 60 * 1000
-// Mantém um teto seguro por execução da fila, em sincronia com o chunk.
-// Contas adicionais são retomadas nos próximos ciclos sem republicar contas
-// já concluídas. Evita o pico anterior de centenas de contêineres simultâneos.
-const ACCOUNT_CONCURRENCY = 48
+// Teto solicitado de 550 publicações paralelas, alinhado ao tamanho do
+// chunk da fila. As proteções de tipos, legendas e contra duplicatas ficam.
+const ACCOUNT_CONCURRENCY = 550
 const DEFAULT_PUBLISH_LIMIT_RETRY_MS = 24 * 60 * 60 * 1000
 // Limite temporário de taxa da própria API da Meta (código 4/17/32) — bem
 // mais curto que o limite diário de publicação acima, porque costuma
