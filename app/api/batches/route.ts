@@ -205,6 +205,16 @@ export async function POST(request: Request) {
         { status: 400 }
       )
     }
+    if (body.reelsOnly === true && mediaRecords.some((media) => media.type !== "video")) {
+      return NextResponse.json(
+        { error: "Sequência apenas de Reels: foi selecionada uma foto. Remova a imagem ou habilite explicitamente o modo misto." },
+        { status: 400 }
+      )
+    }
+    if (body.reelsOnly === true && publicationType !== "post") {
+      return NextResponse.json({ error: "Sequência apenas de Reels não permite Stories." }, { status: 400 })
+    }
+
     if (accounts.length !== accountIds.length) {
       return NextResponse.json(
         { error: "Uma ou mais contas precisam ser reconectadas pelo App Meta." },

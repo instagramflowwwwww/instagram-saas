@@ -75,23 +75,17 @@ const MAX_ACCOUNT_ATTEMPTS = 2
 // Tempo de espera antes da fila tentar de novo uma conta que falhou só por
 // demora no processamento da mídia (não é erro de verdade, é timeout nosso).
 const MEDIA_PROCESSING_RETRY_MS = 3 * 60 * 1000
-// Igual ao ACCOUNT_CHUNK_SIZE da fila (lib/queue-processor.ts): processando
-// o lote inteiro numa onda só, o tempo da função deixa de ser (contas ÷
-// concorrência) × até 90s de espera da Meta por conta — como continua sendo
-// uma onda só, o teto de tempo por ciclo não muda ao subir esse número, só o
-// volume processado nele. 550 concorrente assume que o banco já está numa
-// conexão com pool, com &pgbouncer=true (ver DIRECT_URL/DATABASE_URL em
-// prisma/schema.prisma) — sem isso, estoura limite de conexão ou erro de
-// prepared statement em vez de tempo. Cobre uma automação só com as 500+
-// contas de um usuário, sem precisar dividir em várias.
-const ACCOUNT_CONCURRENCY = 550
+// Mantém um teto seguro por execução da fila, em sincronia com o chunk.
+// Contas adicionais são retomadas nos próximos ciclos sem republicar contas
+// já concluídas. Evita o pico anterior de centenas de contêineres simultâneos.
+const ACCOUNT_CONCURRENCY = 48
 const DEFAULT_PUBLISH_LIMIT_RETRY_MS = 24 * 60 * 60 * 1000
 // Limite temporário de taxa da própria API da Meta (código 4/17/32) — bem
 // mais curto que o limite diário de publicação acima, porque costuma
 // liberar sozinho dentro de uma hora.
 const RATE_LIMIT_RETRY_MS = 20 * 60 * 1000
-// A Meta pode aceitar a mídia e publicar o Reel sem a legenda, mesmo sem
-// devolver config_issue. Conferir o campo real da mídia antes de marcar sucesso.
+// A Meta pode publicar a mídia sem legenda ou com tipo diferente. Conferir
+// os campos reais (caption/media_type/media_product_type) antes de marcar sucesso.
 // A legenda pode demorar alguns segundos para aparecer na leitura da
 // mídia recém-publicada. Não considerar a ausência temporária prova de
 // remoção antes de três leituras, sem executar media_publish novamente.
@@ -605,33 +599,59 @@ function normalizePublishedCaption(value: unknown) {
 // Somente leitura: o media_publish já criou o Reel. Uma verificação falha
 // NUNCA autoriza novo media_publish, pois isso duplicaria a publicação.
 // A segunda leitura tolera propagação assíncrona do campo caption na Meta.
-async function verifyPublishedCaption(params: {
+async function verifyPublishedMedia(params: {
   account: OfficialAccount
   mediaId: string
   token: string
   expectedCaption: string
+  expectedMediaType: "VIDEO" | "IMAGE"
 }): Promise<{ verified: boolean; reason: string }> {
   const expected = normalizePublishedCaption(params.expectedCaption)
-  if (!expected) return { verified: true, reason: "" }
-
-  let reason = "A Meta não confirmou a legenda publicada."
-  for (let attempt = 0; attempt < CAPTION_VERIFICATION_ATTEMPTS; attempt += 1) {
+  let reason = "A Meta não confirmou o tipo da mídia publicada."
+  // Publicações sem legenda exigem somente uma checagem de tipo (sem atrasar o
+  // envio). Com legenda, a verificação usa as três tentativas já existentes.
+  const attempts = expected ? CAPTION_VERIFICATION_ATTEMPTS : 1
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (attempt > 0) await sleep(CAPTION_VERIFICATION_RETRY_MS)
 
     try {
-      const payload = await metaRequest(
+      const readPublishedFields = (fields: string) => metaRequest(
         graphBaseForAccount(params.account),
         params.mediaId,
         params.account.id,
         {
-          searchParams: {
-            fields: "id,caption",
-            access_token: params.token,
-          },
+          searchParams: { fields, access_token: params.token },
           signal: AbortSignal.timeout(CAPTION_VERIFICATION_TIMEOUT_MS),
         }
       )
+      let payload
+      try {
+        payload = await readPublishedFields("id,caption,media_type,media_product_type")
+      } catch (error) {
+        // Compatibilidade com apps Meta que não expõem media_product_type;
+        // ainda exigimos media_type + legenda antes de marcar sucesso.
+        const metaError = error as InstagramOperationError
+        if (metaError.httpStatus !== 400 || metaError.metaCode !== 100) throw error
+        payload = await readPublishedFields("id,caption,media_type")
+      }
 
+      const mediaType = String(payload.media_type || "").toUpperCase()
+      const mediaProductType = String(payload.media_product_type || "").toUpperCase()
+      if (!mediaType) {
+        reason = "A Meta não retornou o tipo de mídia após a publicação."
+        continue
+      }
+      if (mediaType !== params.expectedMediaType) {
+        reason = `A Meta publicou ${mediaType} quando o esperado era ${params.expectedMediaType}.`
+        continue
+      }
+      if (params.expectedMediaType === "VIDEO" && mediaProductType && mediaProductType !== "REELS") {
+        reason = `A Meta classificou o vídeo como ${mediaProductType} em vez de REELS.`
+        continue
+      }
+      if (!expected) {
+        return { verified: true, reason: "" }
+      }
       if (typeof payload.caption !== "string") {
         reason = "A Meta não retornou o campo caption na consulta da mídia."
         continue
@@ -740,7 +760,7 @@ async function publishToAccount(params: {
           mediaId,
           errorMessage,
         })
-        return { status: "caption_missing" as const, errorMessage }
+        return { status: "media_not_verified" as const, errorMessage }
       }
 
       if (configIssue) {
@@ -751,21 +771,22 @@ async function publishToAccount(params: {
         })
       }
 
-      if (params.caption && params.post.publicationType !== "story") {
-        const verification = await verifyPublishedCaption({
+      if (params.post.publicationType !== "story") {
+        const verification = await verifyPublishedMedia({
           account: params.account,
           mediaId,
           token,
           expectedCaption: params.caption,
+          expectedMediaType: params.post.videoUrl ? "VIDEO" : "IMAGE",
         })
         if (!verification.verified) {
           // Não classificar como sucesso só porque /media_publish retornou ID.
           // Gravar o ID mesmo em erro impede repetição automática ou manual.
           const errorMessage =
             verification.reason +
-            " O vídeo já foi publicado; confirme/edite a legenda no Instagram. " +
+            " A mídia já foi publicada; confirme o tipo e a legenda no Instagram. " +
             "Não republique para evitar duplicata." + receiptSuffix
-          console.warn("Instagram caption not verified after media_publish", {
+          console.warn("Instagram media type or caption not verified after media_publish", {
             accountId: params.account.id,
             mediaId,
             reason: verification.reason,
@@ -779,9 +800,9 @@ async function publishToAccount(params: {
             mediaId,
             errorMessage,
           })
-          return { status: "caption_missing" as const, errorMessage }
+          return { status: "media_not_verified" as const, errorMessage }
         }
-        console.info("Instagram caption verified after media_publish", {
+        console.info("Instagram media type and caption verified after media_publish", {
           accountId: params.account.id,
           mediaId,
           quota,
@@ -962,7 +983,7 @@ export async function publishExistingPost(params: {
           caption: fullCaption,
         })
 
-        if (publication.status === "caption_missing") {
+        if (publication.status === "media_not_verified") {
           return {
             accountId: account.id,
             username: account.username,

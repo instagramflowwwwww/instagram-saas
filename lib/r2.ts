@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID } from "crypto"
 
-export type R2HttpMethod = "PUT" | "HEAD" | "DELETE"
+export type R2HttpMethod = "PUT" | "GET" | "HEAD" | "DELETE"
 
 type R2Config = {
   accountId: string
@@ -246,6 +246,25 @@ export async function headR2Object(key: string) {
     contentType: response.headers.get("content-type") || "",
     contentLength: Number(response.headers.get("content-length") || 0),
   }
+}
+
+// Lê apenas o cabeçalho do objeto privado; evita confiar num Content-Type
+// enviado pelo cliente quando o arquivo em si tem outro formato.
+export async function readR2ObjectSignature(key: string): Promise<Uint8Array> {
+  const response = await fetch(
+    createR2PresignedUrl({ method: "GET", key, expiresIn: 60 }),
+    {
+      method: "GET",
+      headers: { Range: "bytes=0-31" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(8_000),
+    }
+  )
+  if (response.status !== 206) {
+    await response.body?.cancel()
+    throw new Error("Não foi possível validar o formato real do arquivo no R2.")
+  }
+  return new Uint8Array(await response.arrayBuffer())
 }
 
 export async function deleteR2Object(key: string) {
