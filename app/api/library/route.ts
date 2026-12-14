@@ -6,10 +6,12 @@ import {
   getR2ObjectKeyFromUrl,
   getR2PublicUrl,
   headR2Object,
+  readR2ObjectSignature,
   isR2DeliveryUrl,
   isR2ObjectOwnedByUser,
 } from "@/lib/r2"
 import { prisma } from "@/lib/prisma"
+import { detectMediaFileSignature, isValidMediaSignature } from "@/lib/media-file-signature"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -100,6 +102,17 @@ export async function POST(request: Request) {
       await deleteR2Object(objectKey).catch(() => undefined)
       return NextResponse.json(
         { error: "O arquivo armazenado não passou pela validação." },
+        { status: 400 }
+      )
+    }
+
+    // Falha descoberta em produção: arquivo PNG armazenado como .jpg e
+    // image/jpeg. Confere os bytes REAIS antes de aceitar uploads futuros.
+    const signatureBytes = await readR2ObjectSignature(objectKey)
+    if (!isValidMediaSignature(storedObject.contentType.toLowerCase(), detectMediaFileSignature(signatureBytes))) {
+      await deleteR2Object(objectKey).catch(() => undefined)
+      return NextResponse.json(
+        { error: "O conteúdo real do arquivo não corresponde ao formato informado. Reenvie o arquivo." },
         { status: 400 }
       )
     }
