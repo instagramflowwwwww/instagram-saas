@@ -480,21 +480,14 @@ async function createContainer(params: {
     body,
   }
 
-  let captionHash: string | null = null
-  if (params.publicationType !== "story" && params.videoUrl && params.caption) {
-    const { access_token: token, ...reel } = Object.fromEntries(body)
-    request.headers = {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    }
-    const serialized = JSON.stringify({ ...reel, share_to_feed: true })
-    request.body = serialized
-    // Registra o campo serializado no envio, sem registrar a legenda em si.
-    const sentCaption: unknown = JSON.parse(serialized).caption
-    if (typeof sentCaption === "string") {
-      captionHash = createHash("sha256").update(sentCaption, "utf8").digest("hex")
-    }
-  }
+  // Para ambas as modalidades (Instagram Login e Facebook Login), a criação
+  // do contêiner usa parâmetros form-urlencoded. O antigo ramo JSON para Reels
+  // com legenda podia criar o vídeo ignorando silenciosamente `caption`.
+  // Não modificar o transporte conforme a presença de legenda.
+  const sentCaption = body.get("caption")
+  const captionHash = sentCaption
+    ? createHash("sha256").update(sentCaption, "utf8").digest("hex")
+    : null
 
   let containerRequestId: string | null = null
   const payload = await metaRequest(
