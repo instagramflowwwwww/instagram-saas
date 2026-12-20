@@ -663,6 +663,63 @@ export default function DashboardPage() {
   const firstName = session?.user?.name?.trim().split(" ")[0] || "usuário"
   const hasAccounts = Boolean(data?.accounts.length)
 
+  const rankingCard = (
+    <div className="rounded-2xl border border-amber-500/20 bg-[#0d0d10] p-5 shadow-[0_0_60px_-28px_rgba(251,191,36,0.3)]">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 font-semibold text-white">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-yellow-300 to-amber-500 text-amber-950">
+              <Trophy size={12} strokeWidth={2.4} />
+            </span>
+            Ranking geral
+          </h2>
+          <p className="mt-1 text-xs text-gray-500">
+            Top views hoje, entre todos os usuários.
+          </p>
+        </div>
+        {ranking?.updatedAt && !rankingLoading && (
+          <span className="shrink-0 text-[10px] text-gray-600">
+            {formatDate(ranking.updatedAt)}
+          </span>
+        )}
+      </div>
+
+      {rankingLoading ? (
+        <div className="flex min-h-56 items-center justify-center">
+          <Loader2 size={18} className="animate-spin text-purple-400" />
+        </div>
+      ) : !ranking || ranking.ranking.length === 0 ? (
+        <div className="flex min-h-56 flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.08] px-5 text-center">
+          <Trophy size={19} className="text-gray-700" />
+          <p className="mt-3 text-sm font-medium text-gray-300">
+            Ninguém no ranking ainda hoje
+          </p>
+          <p className="mt-1 text-xs leading-5 text-gray-600">
+            Assim que alguma conta registrar views hoje, o ranking aparece aqui.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-1">
+          {ranking.ranking.map((entry) => (
+            <RankingRow key={entry.userId} entry={entry} />
+          ))}
+
+          {ranking.you && (
+            <>
+              <div className="relative py-1 text-center">
+                <div className="absolute left-0 right-0 top-1/2 h-px bg-white/[0.06]" />
+                <span className="relative bg-[#0d0d10] px-2 text-[10px] text-gray-600">
+                  sua posição
+                </span>
+              </div>
+              <RankingRow entry={ranking.you} detached />
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <div
       className="relative -m-4 space-y-6 p-4 md:-m-8 md:p-8"
@@ -770,21 +827,25 @@ export default function DashboardPage() {
           </section>
 
           {!hasAccounts ? (
-            <section className="rounded-2xl border border-dashed border-white/10 bg-[#111] px-6 py-16 text-center">
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-purple-500/10">
-                <Instagram size={24} className="text-purple-400" />
+            <section className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-[#111] px-6 py-16 text-center xl:col-span-2">
+                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-purple-500/10">
+                  <Instagram size={24} className="text-purple-400" />
+                </div>
+                <h2 className="font-semibold text-white">Nenhuma conta conectada</h2>
+                <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-gray-500">
+                  Configure seu App Meta e conecte a primeira conta para começar a publicar e acompanhar os resultados.
+                </p>
+                <Link
+                  href="/dashboard/meta-app"
+                  className="mt-6 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 px-5 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90"
+                >
+                  <Instagram size={15} />
+                  Conectar pelo App Meta
+                </Link>
               </div>
-              <h2 className="font-semibold text-white">Nenhuma conta conectada</h2>
-              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-gray-500">
-                Configure seu App Meta e conecte a primeira conta para começar a publicar e acompanhar os resultados.
-              </p>
-              <Link
-                href="/dashboard/meta-app"
-                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 px-5 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90"
-              >
-                <Instagram size={15} />
-                Conectar pelo App Meta
-              </Link>
+
+              {rankingCard}
             </section>
           ) : (
             <>
@@ -892,60 +953,7 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-amber-500/20 bg-[#0d0d10] p-5 shadow-[0_0_60px_-28px_rgba(251,191,36,0.3)]">
-                <div className="mb-4 flex items-start justify-between gap-3">
-                  <div>
-                    <h2 className="flex items-center gap-2 font-semibold text-white">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-yellow-300 to-amber-500 text-amber-950">
-                        <Trophy size={12} strokeWidth={2.4} />
-                      </span>
-                      Ranking geral
-                    </h2>
-                    <p className="mt-1 text-xs text-gray-500">
-                      Top views hoje, entre todos os usuários.
-                    </p>
-                  </div>
-                  {ranking?.updatedAt && !rankingLoading && (
-                    <span className="shrink-0 text-[10px] text-gray-600">
-                      {formatDate(ranking.updatedAt)}
-                    </span>
-                  )}
-                </div>
-
-                {rankingLoading ? (
-                  <div className="flex min-h-56 items-center justify-center">
-                    <Loader2 size={18} className="animate-spin text-purple-400" />
-                  </div>
-                ) : !ranking || ranking.ranking.length === 0 ? (
-                  <div className="flex min-h-56 flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.08] px-5 text-center">
-                    <Trophy size={19} className="text-gray-700" />
-                    <p className="mt-3 text-sm font-medium text-gray-300">
-                      Ninguém no ranking ainda hoje
-                    </p>
-                    <p className="mt-1 text-xs leading-5 text-gray-600">
-                      Assim que alguma conta registrar views hoje, o ranking aparece aqui.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {ranking.ranking.map((entry) => (
-                      <RankingRow key={entry.userId} entry={entry} />
-                    ))}
-
-                    {ranking.you && (
-                      <>
-                        <div className="relative py-1 text-center">
-                          <div className="absolute left-0 right-0 top-1/2 h-px bg-white/[0.06]" />
-                          <span className="relative bg-[#0d0d10] px-2 text-[10px] text-gray-600">
-                            sua posição
-                          </span>
-                        </div>
-                        <RankingRow entry={ranking.you} detached />
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
+              {rankingCard}
             </section>
 
             <section className="rounded-2xl border border-white/[0.07] bg-[#0d0d10] p-5">
