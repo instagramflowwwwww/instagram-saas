@@ -116,6 +116,8 @@ export default function SchedulePage() {
     toLocalInputValue(new Date(Date.now() + 10 * 60 * 1000))
   )
   const [intervalMinutes, setIntervalMinutes] = useState(10)
+  // Reels por padrão: uma imagem não pode entrar silenciosamente no lote.
+  const [reelsOnly, setReelsOnly] = useState(true)
   const [captionMode, setCaptionMode] = useState<"single" | "per_media" | "rotate" | "library">("single")
   const [singleCaption, setSingleCaption] = useState("")
   const [singleHashtags, setSingleHashtags] = useState("")
@@ -380,6 +382,7 @@ export default function SchedulePage() {
           singleHashtags,
           itemCaptions: usedMediaIds.map((mediaId) => ({ mediaId, caption: singleCaption, hashtags: singleHashtags })),
           rotationCaptions,
+          reelsOnly: true,
           itemCovers: [],
         }),
       })
@@ -399,6 +402,9 @@ export default function SchedulePage() {
     if (selectedMedia.length === 0) return toast.error("Selecione pelo menos uma mídia.")
     if (selectedAccounts.length === 0) return toast.error("Selecione pelo menos uma conta.")
     if (!startAt) return toast.error("Informe quando a sequência deve começar.")
+    if (reelsOnly && selectedItems.some((item) => item.type !== "video")) {
+      return toast.error("Modo apenas Reels: remova a imagem selecionada ou escolha Fotos e vídeos.")
+    }
     if (videoItems.length > 0) {
       if (coverMode === "single" && !sharedCover) return toast.error("Adicione a capa compartilhada para os vídeos.")
       if (coverMode === "per_video" && videoItems.some((item) => !perVideoCovers[item.id])) return toast.error("Adicione uma capa para cada vídeo selecionado.")
@@ -446,6 +452,7 @@ export default function SchedulePage() {
           singleHashtags,
           itemCaptions: selectedMedia.map((mediaId) => ({ mediaId, caption: perMedia[mediaId]?.caption || "", hashtags: perMedia[mediaId]?.hashtags || "" })),
           rotationCaptions,
+          reelsOnly,
           itemCovers,
         }),
       })
@@ -617,11 +624,28 @@ export default function SchedulePage() {
                 <div className="mb-4 flex items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-semibold text-white">1. Escolha e ordene as mídias</h2>
-                    <p className="mt-1 text-xs text-gray-500">Até 50 imagens ou vídeos da biblioteca.</p>
+                    <p className="mt-1 text-xs text-gray-500">Até 50 arquivos da biblioteca. Apenas Reels é o padrão seguro.</p>
                   </div>
                   <button onClick={() => router.push("/dashboard/library")} className="text-xs font-medium text-purple-400 hover:text-purple-300">Abrir biblioteca</button>
                 </div>
 
+                <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Tipo de sequência">
+                  <button
+                    type="button"
+                    aria-pressed={reelsOnly}
+                    onClick={() => setReelsOnly(true)}
+                    className={`rounded-lg border px-3 py-2 text-xs font-medium ${reelsOnly ? "border-purple-500/50 bg-purple-500/15 text-purple-200" : "border-white/10 text-gray-400"}`}
+                  >Somente Reels (vídeos)</button>
+                  <button
+                    type="button"
+                    aria-pressed={!reelsOnly}
+                    onClick={() => setReelsOnly(false)}
+                    className={`rounded-lg border px-3 py-2 text-xs font-medium ${!reelsOnly ? "border-purple-500/50 bg-purple-500/15 text-purple-200" : "border-white/10 text-gray-400"}`}
+                  >Fotos e vídeos (misto)</button>
+                  {reelsOnly && selectedItems.some((item) => item.type === "image") && (
+                    <span className="text-xs text-amber-300">Há uma foto selecionada; remova-a para criar somente Reels.</span>
+                  )}
+                </div>
                 {media.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-white/10 p-10 text-center">
                     <Layers3 size={24} className="mx-auto mb-3 text-purple-400" />

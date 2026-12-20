@@ -15,12 +15,9 @@ const DEFERRED_RETRY_FALLBACK_MS = 3 * 60 * 1000
 // processando de verdade, só que demorado, seria liberado de volta como
 // "travado" antes mesmo da function original terminar.
 const STUCK_AFTER_MS = 6 * 60 * 1000
-// Quantas contas uma automação avança por execução da fila (a cada minuto).
-// Igual ao ACCOUNT_CONCURRENCY em lib/instagram-publisher.ts — os dois sobem
-// juntos pra continuar sendo uma onda só (ver comentário lá, inclusive sobre
-// precisar de conexão com pool no banco antes de rodar com esse número).
-// Subido pra cobrir uma automação só com 500+ contas numa rodada, sem
-// precisar dividir em várias automações manualmente.
+// Teto solicitado de 550 contas por execução. Acima dele, a fila continua
+// em ciclos subsequentes sem repetir as publicações já registradas.
+// O intervalo agendado entre vídeos permanece inalterado.
 const ACCOUNT_CHUNK_SIZE = 550
 // Quantas automações do MESMO usuário podem rodar por execução, em vez de
 // uma travar as outras em 0% até terminar. Com contas em grande volume

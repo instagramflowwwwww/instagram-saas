@@ -105,11 +105,19 @@ function getCallbackErrorMessage(error: unknown) {
   const message =
     error instanceof Error ? error.message : "Erro ao conectar a conta"
 
-  if (
-    /redirect_uri/i.test(message) ||
-    /verification code/i.test(message)
-  ) {
-    return "A URL de retorno usada no início da conexão ficou diferente da URL usada na confirmação. Inicie a conexão novamente após o novo deploy."
+  // "Verification code" não significa necessariamente URI divergente:
+  // também ocorre com código expirado/reutilizado ou credenciais inválidas.
+  // Não exponha código, state ou segredos no retorno público.
+  if (/client[_\s-]?secret|app[_\s-]?secret|invalid client|invalid application|incorrect app secret/i.test(message)) {
+    return "O Instagram recusou as credenciais deste aplicativo. Confira se o Instagram App ID e o Instagram App Secret cadastrados no InstaFlow pertencem ao mesmo Login do Instagram."
+  }
+
+  if (/redirect[_\s-]?uri|redirect[_\s-]?url/i.test(message)) {
+    return "O Instagram recusou a URL de retorno. Confira a URI cadastrada no Login do Instagram e gere um novo link."
+  }
+
+  if (/verification code|authorization code|invalid code|expired code|code has been used/i.test(message)) {
+    return "O Instagram recusou o código de autorização. Abra um link novo e conclua uma única vez; se persistir, confira as credenciais do Login do Instagram no InstaFlow."
   }
 
   return message

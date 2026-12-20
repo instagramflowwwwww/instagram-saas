@@ -215,10 +215,10 @@ export default function LibraryPage() {
           body: JSON.stringify({
             objectKey: uploaded.objectKey,
             type,
-            fileName: file.name,
+            fileName: uploaded.fileName,
             folderId: activeFolderId,
-            bytes: file.size,
-            format: file.name.split(".").pop()?.toLowerCase() || null,
+            bytes: uploaded.size,
+            format: uploaded.fileName.split(".").pop()?.toLowerCase() || null,
           }),
         })
         const saved = await saveResponse.json()
