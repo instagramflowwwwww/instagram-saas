@@ -25,10 +25,17 @@ export async function POST(request: Request) {
   const startedAt = Date.now()
 
   try {
+    // Era limit: 40 / concurrency: 4 — só 160 contas/hora. Token de conta
+    // unificada não expira sozinho (ver neverExpiresMarker em
+    // lib/instagram-meta.ts), então a varredura automática por expiração não
+    // cobre essas contas: a única forma de pegar uma queda sem esperar uma
+    // publicação falhar é essa checagem de perfil chegar na conta. Com
+    // volume grande, 160/hora deixava contas caídas aparecendo como
+    // conectadas por dias. Subido bem acima da demanda esperada.
     const result = await syncInstagramAccountProfiles({
       staleMinutes: 15,
-      limit: 40,
-      concurrency: 4,
+      limit: 2000,
+      concurrency: 20,
     })
 
     const massDisconnectAlert = await checkMassDisconnections().catch((error) => {

@@ -89,8 +89,8 @@ export async function syncInstagramAccountProfiles(
   const now = new Date()
   const staleMinutes = Math.max(5, options.staleMinutes ?? 15)
   const cutoff = new Date(now.getTime() - staleMinutes * 60 * 1000)
-  const concurrency = Math.min(5, Math.max(1, options.concurrency ?? 4))
-  const limit = Math.min(200, Math.max(1, options.limit ?? 40))
+  const concurrency = Math.min(20, Math.max(1, options.concurrency ?? 4))
+  const limit = Math.min(2000, Math.max(1, options.limit ?? 40))
 
   // A manutenção fica concentrada na sincronização/cron, em vez de rodar em
   // cada tela de leitura do sistema.
