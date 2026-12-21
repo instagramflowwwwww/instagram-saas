@@ -20,6 +20,7 @@ type SyncOptions = {
   staleMinutes?: number
   limit?: number
   concurrency?: number
+  loginType?: "tester" | "unified"
 }
 
 export type InstagramAccountSyncItem = {
@@ -103,6 +104,7 @@ export async function syncInstagramAccountProfiles(
     accessToken: { not: null },
     appConfigId: { not: null },
     tokenExpiresAt: { gt: now },
+    ...(options.loginType ? { appConfig: { loginType: options.loginType } } : {}),
     ...(options.force
       ? {}
       : {
