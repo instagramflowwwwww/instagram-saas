@@ -221,7 +221,7 @@ function AccountRow({
         <button
           onClick={onRemove}
           title="Remover da lista"
-          className="shrink-0 p-1.5 text-theme-text-muted opacity-0 transition-opacity hover:text-theme-text group-hover:opacity-100"
+          className="shrink-0 p-1.5 text-theme-text-muted hover:text-theme-text"
         >
           <X size={12} />
         </button>
