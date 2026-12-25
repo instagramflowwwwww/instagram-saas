@@ -73,7 +73,13 @@ export function isInstagramDisconnectError(error: unknown) {
   return (
     message.includes("acesso desta conta expirou") ||
     (message.includes("token") && message.includes("expir")) ||
-    message.includes("reconecte a conta")
+    message.includes("reconecte a conta") ||
+    // Código 100/subcódigo 33 da Meta ("Unsupported get request. Object
+    // with ID '...' does not exist, cannot be loaded due to missing
+    // permissions..."): a conta de login unificado foi desvinculada do
+    // Business/token perdeu a permissão — o ID simplesmente não responde
+    // mais, sem cair em nenhum dos padrões acima.
+    (message.includes("does not exist") && message.includes("missing permission"))
   )
 }
 
@@ -95,7 +101,8 @@ export function isInstagramPermanentPublishError(error: unknown) {
     message.includes("instagram account is restricted") ||
     message.includes("acesso desta conta expirou") ||
     (message.includes("token") && message.includes("expir")) ||
-    message.includes("reconecte a conta")
+    message.includes("reconecte a conta") ||
+    (message.includes("does not exist") && message.includes("missing permission"))
   )
 }
 
