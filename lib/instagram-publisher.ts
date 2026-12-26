@@ -137,6 +137,11 @@ async function mapWithConcurrency<T, R>(
 // da Meta: X-App-Usage (por App inteiro) e X-Business-Use-Case-Usage (por
 // par App+conta). Logar isso é a única forma de saber, com dado real, qual
 // dos dois é o que realmente aperta — em vez de adivinhar por print de erro.
+// Só loga quando o uso está alto: logar em toda chamada (inclusive com uso
+// baixo, a imensa maioria) gerava milhões de linhas de log por mês sem
+// nenhuma utilidade, custando caro no Observability da Vercel.
+const USAGE_LOG_THRESHOLD_PERCENT = 70
+
 function logMetaUsageHeaders(
   path: string,
   accountId: string,
@@ -161,6 +166,12 @@ function logMetaUsageHeaders(
           )
         )
       : null
+
+    const isHigh =
+      (appPercent ?? 0) >= USAGE_LOG_THRESHOLD_PERCENT ||
+      (bucPercent ?? 0) >= USAGE_LOG_THRESHOLD_PERCENT
+    if (!isHigh) return
+
     console.log("[meta-usage]", {
       path,
       accountId,
