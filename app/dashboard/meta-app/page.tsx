@@ -83,6 +83,7 @@ type OAuthResult = {
 
 const OAUTH_CHANNEL_NAME = "instagram-meta-oauth"
 const OAUTH_STORAGE_KEY = "instagram-meta-oauth-result"
+const PINNED_LINK_TOKEN_STORAGE_KEY = "instaflow-pinned-link-token"
 
 const errorMessages: Record<string, string> = {
   app_not_configured: "Salve o Instagram App ID e o App Secret antes de conectar uma conta.",
@@ -129,7 +130,15 @@ export default function MetaAppPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
-  const [pinnedLinkToken, setPinnedLinkToken] = useState("")
+  const [pinnedLinkToken, setPinnedLinkTokenState] = useState("")
+  const setPinnedLinkToken = (value: string) => {
+    setPinnedLinkTokenState(value)
+    if (value) {
+      localStorage.setItem(PINNED_LINK_TOKEN_STORAGE_KEY, value)
+    } else {
+      localStorage.removeItem(PINNED_LINK_TOKEN_STORAGE_KEY)
+    }
+  }
   const handledOAuthEventRef = useRef<string | null>(null)
   const userPickedAppRef = useRef(false)
   const [groups, setGroups] = useState<AccountGroup[]>([])
@@ -253,6 +262,11 @@ export default function MetaAppPage() {
       }
     }
   }
+
+  useEffect(() => {
+    const saved = localStorage.getItem(PINNED_LINK_TOKEN_STORAGE_KEY)
+    if (saved) setPinnedLinkTokenState(saved)
+  }, [])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -715,7 +729,8 @@ export default function MetaAppPage() {
               </label>
               <p className="text-[11px] text-gray-500 mt-0.5 mb-2">
                 Cole aqui seu token (gerado em Configurações) pra poder copiar, em cada app abaixo, um
-                link de conexão rápida que nunca troca de app sozinho.
+                link de conexão rápida que nunca troca de app sozinho. Só precisa colar uma vez — fica
+                salvo neste navegador pras próximas visitas.
               </p>
               <input
                 value={pinnedLinkToken}
