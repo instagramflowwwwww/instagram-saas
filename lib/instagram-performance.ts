@@ -38,7 +38,7 @@ const DEFAULT_ERROR_CACHE_TTL_MS = 60 * 1000
 const DEFAULT_META_TIMEOUT_MS = 15_000
 // Subido junto com MAX_LOGS_PER_RUN em app/api/cron/refresh-performance —
 // só leitura (media + views), bem mais leve que publicar.
-const MAX_CONCURRENCY = 40
+const MAX_CONCURRENCY = 60
 
 const CACHE_TTL_MS = positiveNumber(
   process.env.PERFORMANCE_CACHE_TTL_MS,
