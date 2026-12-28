@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server"
 import { getApiUserIdFromRawToken } from "@/lib/api-auth"
 import { pickAppIdForUser } from "@/lib/instagram-default-app"
 import { createInstagramConnectionLink } from "@/lib/instagram-connection-link"
-import { consumeArmedCvnConnection } from "@/lib/cvn-handoff"
 import { prisma } from "@/lib/prisma"
 
 export const runtime = "nodejs"
@@ -69,9 +68,6 @@ export async function GET(request: NextRequest) {
   if (!appConfigId) {
     return errorPage("Nenhum App Meta configurado nesta conta ainda.")
   }
-
-  const cvnHandoff = await consumeArmedCvnConnection(request, userId)
-  if (cvnHandoff) return cvnHandoff
 
   const result = await createInstagramConnectionLink({
     userId,
