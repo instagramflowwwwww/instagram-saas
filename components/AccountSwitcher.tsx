@@ -195,9 +195,12 @@ function AccountRow({
   onSwitch: () => void
   onRemove?: (event: React.MouseEvent) => void
 }) {
+  const showRemove = !isCurrent && Boolean(onRemove)
+
   return (
-    <div className="group flex items-center gap-1 rounded-md hover:bg-theme-surface-2">
+    <div className="flex items-center rounded-md hover:bg-theme-surface-2">
       <button
+        type="button"
         onClick={onSwitch}
         disabled={busy}
         className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left disabled:opacity-50"
@@ -217,15 +220,20 @@ function AccountRow({
         </div>
         {isCurrent && <Check size={13} className="shrink-0 text-purple-400" />}
       </button>
-      {!isCurrent && onRemove && (
-        <button
-          onClick={onRemove}
-          title="Remover da lista"
-          className="shrink-0 p-1.5 text-theme-text-muted hover:text-theme-text"
-        >
-          <X size={12} />
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={onRemove}
+        title="Remover da lista"
+        aria-label="Remover conta da lista"
+        disabled={!showRemove}
+        className={`mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded ${
+          showRemove
+            ? "text-red-400 hover:bg-red-500/10 hover:text-red-300"
+            : "pointer-events-none opacity-0"
+        }`}
+      >
+        <X size={14} strokeWidth={2.5} />
+      </button>
     </div>
   )
 }
