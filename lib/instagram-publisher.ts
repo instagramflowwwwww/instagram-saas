@@ -63,14 +63,15 @@ const TOKEN_REFRESH_WINDOW = 7 * 24 * 60 * 60 * 1000
 // Testador fica exatamente como sempre foi: 30 × 3s = 90s de espera.
 const TESTER_WAIT_INTERVAL = 3_000
 const TESTER_MAX_STATUS_CHECKS = 30
-// Unificado só: 4 × 30s = 90s de espera, mesma janela de antes mas com menos
-// checagens. Confirmado com os headers reais da Meta (X-App-Usage) que quem
-// estourava o limite por App era exatamente essa checagem repetida de status
-// (GET no container), não a criação do post — por isso espaçar mais entre
-// tentativas, em vez de checar com mais frequência, é o que realmente reduz
-// o uso desse limite sem cortar a tolerância de 90s pro vídeo processar.
+// Unificado só: 7 × 30s = 210s (3,5min) de espera. Antes eram só 4 checagens
+// (2min) e, se a Meta não tivesse terminado de processar nesse tempo curto,
+// o item virava timeout à toa -- o vídeo não tinha nada de errado, só
+// precisava de mais alguns segundos. Subir aqui, em vez de tentar de novo
+// na hora com um contêiner novo (ver isRetryablePrePublishError/canRetry,
+// que agora pula esse retry imediato pro Unificado), é o que realmente
+// reduz timeout sem dobrar o gasto de chamada por vídeo.
 const UNIFIED_WAIT_INTERVAL = 30_000
-const UNIFIED_MAX_STATUS_CHECKS = 4
+const UNIFIED_MAX_STATUS_CHECKS = 7
 const MAX_ACCOUNT_ATTEMPTS = 2
 // Tempo de espera antes da fila tentar de novo uma conta que falhou só por
 // demora no processamento da mídia (não é erro de verdade, é timeout nosso).
@@ -324,13 +325,12 @@ async function replacePostLogSafely(params: {
 }
 
 async function ensurePublishingQuota(account: OfficialAccount, token: string) {
-  // Só pro Unificado: pula de vez essa checagem preventiva — é 1 chamada a
-  // menos por post, e se a cota realmente estourar, o próprio /media ou
-  // /media_publish devolve o erro na hora (já tratado como "limite de
-  // publicação atingido" mais abaixo nesse mesmo arquivo). Testador segue
-  // checando antes, como sempre foi.
-  if (isUnifiedAccount(account)) return null
-
+  // Reativado pro Unificado também (era pulado pra economizar 1 chamada por
+  // post): sem essa checagem, uma conta que já tinha estourado a cota diária
+  // só descobria isso depois de gastar o post inteiro (criar contêiner,
+  // esperar processar, tentar publicar -- várias chamadas), pra no fim
+  // receber o mesmo erro que essa checagem já detecta de cara com 1 chamada
+  // só. No saldo, sai mais barato checar antes do que tentar e falhar.
   try {
     const payload = await metaRequest(
       graphBaseForAccount(account),
@@ -341,7 +341,7 @@ async function ensurePublishingQuota(account: OfficialAccount, token: string) {
           fields: "config,quota_usage",
           access_token: token,
         },
-        loginType: "tester",
+        loginType: isUnifiedAccount(account) ? "unified" : "tester",
       }
     )
 
@@ -830,12 +830,26 @@ async function publishToAccount(params: {
         break
       }
 
+      const retryablePrepare = stage === "prepare" && isRetryablePrePublishError(error)
+
+      // Pro Unificado, não repete na hora com um contêiner novo (dobraria o
+      // gasto de chamada deste post) -- a espera já maior de
+      // UNIFIED_MAX_STATUS_CHECKS cobre a maior parte dos casos de demora, e
+      // o que ainda assim não processar a tempo fica pro mecanismo de
+      // "adiar e tentar de novo" (ver DEFERRED_LOG_PREFIX em
+      // queue-processor.ts), que roda num próximo ciclo do cron com
+      // orçamento de tempo novo em vez de gastar o desta execução.
+      if (retryablePrepare && isUnifiedAccount(params.account)) {
+        const operationError = error as InstagramOperationError
+        if (!operationError.retryAfterMs) {
+          operationError.retryAfterMs = MEDIA_PROCESSING_RETRY_MS
+        }
+        break
+      }
+
       // Depois de media_publish não repetimos automaticamente: se a resposta
       // se perder, uma nova tentativa poderia criar uma publicação duplicada.
-      const canRetry =
-        stage === "prepare" &&
-        attempt < MAX_ACCOUNT_ATTEMPTS &&
-        isRetryablePrePublishError(error)
+      const canRetry = retryablePrepare && attempt < MAX_ACCOUNT_ATTEMPTS
 
       if (!canRetry) break
       await sleep(attempt * 1_500)
