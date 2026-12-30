@@ -95,14 +95,22 @@ export async function GET(request: Request) {
     { likes: 0, comments: 0, views: 0 }
   )
 
-  const postsWithData = uniqueLogs.filter(
+  const measuredLogs = uniqueLogs.filter(
     (log) => log.performanceUpdatedAt && !log.performanceError
+  )
+  const postsWithData = measuredLogs.length
+  // Só conta como "0 views" quem já foi medido com sucesso -- um post que
+  // ainda não teve a views atualizada (performanceViewsCount null) não é o
+  // mesmo que um post que foi medido e realmente não teve visualização.
+  const zeroViewsCount = measuredLogs.filter(
+    (log) => (log.performanceViewsCount || 0) === 0
   ).length
 
   return NextResponse.json(
     {
       postsCount: uniqueLogs.length,
       postsWithData,
+      zeroViewsCount,
       ...totals,
     },
     { headers: { "Cache-Control": "private, no-store, max-age=0" } }

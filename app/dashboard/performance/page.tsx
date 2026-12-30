@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ElementType, type ReactNode } from "react"
 import {
   ExternalLink,
+  EyeOff,
   Heart,
   Instagram,
   Loader2,
@@ -495,6 +496,7 @@ export default function PerformancePage() {
   const [postsSummary, setPostsSummary] = useState<{
     postsCount: number
     postsWithData: number
+    zeroViewsCount: number
     likes: number
     comments: number
     views: number
@@ -565,6 +567,7 @@ export default function PerformancePage() {
     setPostsSummary({
       postsCount: typeof data.postsCount === "number" ? data.postsCount : 0,
       postsWithData: typeof data.postsWithData === "number" ? data.postsWithData : 0,
+      zeroViewsCount: typeof data.zeroViewsCount === "number" ? data.zeroViewsCount : 0,
       likes: typeof data.likes === "number" ? data.likes : 0,
       comments: typeof data.comments === "number" ? data.comments : 0,
       views: typeof data.views === "number" ? data.views : 0,
@@ -744,7 +747,7 @@ export default function PerformancePage() {
         </div>
       )}
 
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-6">
         <MetricCard
           label="Posts analisados"
           icon={TrendingUp}
@@ -823,6 +826,22 @@ export default function PerformancePage() {
               storiesSummary.storiesWithData < storiesSummary.storiesCount ? (
               `${storiesSummary.storiesWithData} de ${storiesSummary.storiesCount} com dado`
             ) : null
+          }
+        />
+
+        <MetricCard
+          label="Vídeos com 0 views"
+          icon={EyeOff}
+          iconClassName="text-red-400"
+          value={
+            postsSummaryLoading || !postsSummary
+              ? "..."
+              : numberFormatter.format(postsSummary.zeroViewsCount)
+          }
+          helper={
+            postsSummary && postsSummary.postsWithData > 0
+              ? `${postsSummary.zeroViewsCount} de ${postsSummary.postsWithData} medidos`
+              : null
           }
         />
       </div>
